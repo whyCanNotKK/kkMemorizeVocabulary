@@ -58,15 +58,15 @@ def window(qtbot, themed_app, repo, monkeypatch):
             self.serial = 0
 
         def request(self, category, keyword='', page_number=1, anchor_id=None,
-                    *, revision=0, intent=None):
+                    *, revision=0, intent=None, page_size=100):
             self.serial += 1
             request = PageRequest(self.serial, revision, category, normalize_keyword(keyword),
-                                  page_number, anchor_id, intent)
+                                  page_number, anchor_id, intent, page_size=page_size)
             self.latest_request = request
             self.busy = True
             self.busyChanged.emit(True)
             try:
-                result = self.reader.query_page(category, keyword, page_number, anchor_id)
+                result = self.reader.query_page(category, keyword, page_number, anchor_id, page_size=page_size)
             except Exception as error:
                 self.failure.emit(request, error)
             else:

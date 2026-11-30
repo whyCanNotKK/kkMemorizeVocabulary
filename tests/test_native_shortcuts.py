@@ -1,4 +1,6 @@
 import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 from vocabulary.native_shortcuts import WindowHotkeys
@@ -119,6 +121,7 @@ def test_native_chords_release_for_foreign_window_and_suspended_recorder(window,
 
 
 def test_native_chords_follow_saved_remapping_and_leave_editing_keys_alone(window, qtbot, native):
+    window.blocks[0].word.setFocus()
     bridge, api = native
     window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+J"))
     bridge.refresh()
@@ -164,6 +167,7 @@ def test_queued_native_form_shortcut_is_discarded_after_focus_leaves_form(window
 
 
 def test_queued_native_chord_is_discarded_after_configuration_changes(window, qtbot, native):
+    window.blocks[0].word.setFocus()
     bridge, api = native
     bridge.dispatch_key(0xA2, True)
     assert bridge.dispatch_key(ord("J"), True)
@@ -323,3 +327,40 @@ def test_native_alt_arrows_share_navigation_and_section_actions(window, native, 
     assert not window.form_collapsed and window.table.hasFocus()
     chord(0x25)
     assert window.filter_name == 'pending' and window.table.hasFocus()
+
+def test_native_ctrl_paging_fires_once_and_rechecks_focus(window, repo, qtbot, native):
+    repo.import_entries([WordEntry(f'word-{i}', [Sense('n.', 'meaning')]) for i in range(1001)])
+    window.refresh()
+    window.table.setFocus()
+    bridge, _ = native
+    bridge.refresh()
+    assert not bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x27, True)
+    assert bridge.dispatch_key(0x27, True)
+    assert bridge.dispatch_key(0x27, False)
+    assert not bridge.dispatch_key(0xA2, False)
+    qtbot.wait(20)
+    assert window._display_cache.page_number == 2 and window.table.hasFocus()
+    QApplication.sendEvent(window.table, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right,
+                                                  Qt.KeyboardModifier.ControlModifier, '', True))
+    assert window._display_cache.page_number == 2
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x25, True)
+    window.search_box.setFocus()
+    bridge.dispatch_key(0x25, False)
+    bridge.dispatch_key(0xA2, False)
+    qtbot.wait(20)
+    assert window._display_cache.page_number == 2
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert not bridge.dispatch_key(0x27, True)
+    bridge.dispatch_key(0xA2, False)
+    window.table.edit_field((window._display_cache.entries[0].id, -1, 0, 1))
+    editor = window.table.delegate.editor
+    editor.setText('unsaved name')
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert not bridge.dispatch_key(0x25, True)
+    assert not bridge.dispatch_key(0x27, True)
+    bridge.dispatch_key(0xA2, False)
+    assert window._display_cache.page_number == 2 and editor.hasFocus()

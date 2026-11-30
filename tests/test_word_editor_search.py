@@ -95,7 +95,7 @@ def test_phonetic_focus_lifecycle_and_failed_save(word_list, window, repo, qtbot
         assert not window.set_filter("all")
     else:
         if finish == "focus":
-            window.settings_button.setFocus()
+            window.setFocus()
             qtbot.waitUntil(lambda: table.delegate.editor is None)
         else:
             qtbot.keyClick(editor.phonetic, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)

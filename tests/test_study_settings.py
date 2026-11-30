@@ -308,7 +308,7 @@ def test_settings_save_failure_restores_last_persisted_values(window, repo, qtbo
     assert repo.study_draw_settings() == StudyDrawSettings(12, 5)
 
 
-def test_typing_valid_study_setting_saves_without_leaving_input(window, repo, qtbot):
+def test_typing_valid_study_setting_saves_on_completion(window, repo, qtbot):
     dialog = SettingsDialog(window.shortcuts, window)
     qtbot.addWidget(dialog)
     dialog.show()
@@ -320,8 +320,9 @@ def test_typing_valid_study_setting_saves_without_leaving_input(window, repo, qt
     editor.selectAll()
     qtbot.keyClicks(editor, '24')
     assert dialog.words_per_group.hasFocus()
-    assert repo.study_draw_settings() == StudyDrawSettings(24, 3)
+    assert repo.study_draw_settings() == StudyDrawSettings(10, 3)
     qtbot.keyClick(editor, Qt.Key.Key_Return)
+    assert repo.study_draw_settings() == StudyDrawSettings(24, 3)
     assert dialog.isVisible()
     assert dialog._recording is None
 
@@ -344,7 +345,7 @@ def test_settings_open_without_input_focus_and_background_click_clears_focus(win
         qtbot.mouseClick(dialog, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
         assert not editor.hasFocus() and dialog.hasFocus()
     qtbot.keyClick(dialog, Qt.Key.Key_Tab)
-    assert dialog.groups_per_day.hasFocus()
+    assert dialog.page_size.hasFocus()
 
 
 def test_clicking_outside_shortcut_recording_cancels_without_stealing_focus(window, repo, qtbot):

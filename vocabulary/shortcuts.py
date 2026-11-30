@@ -10,6 +10,8 @@ from .cleanup_input import CleanupInput
 from .draft_reset_dialog import DraftResetDialog
 from .learning import STAGES, SpellingHideSettings, StudyContext, StudyDrawSettings
 from .native_shortcuts import WindowHotkeys
+from .settings_number import SettingsNumber
+from .list_query import MIN_PAGE_SIZE, MAX_PAGE_SIZE
 from .widgets import FloatingNotice, button
 from .theme import GOLD, icon
 
@@ -17,7 +19,8 @@ from .theme import GOLD, icon
 RESERVED_DIGITS = {f"{modifier}+{keypad}{number}"
                    for modifier in ("Alt", "Ctrl") for keypad in ("", "Num+")
                    for number in range(1, 10)}
-RESERVED_ARROWS = {f'Alt+{direction}' for direction in ('Left', 'Right', 'Up', 'Down')}
+RESERVED_ARROWS = ({f'Alt+{direction}' for direction in ('Left', 'Right', 'Up', 'Down')}
+                   | {'Ctrl+Left', 'Ctrl+Right'})
 
 
 def repair_reserved_shortcuts(values):
@@ -60,7 +63,7 @@ def normalize_shortcut(value: str) -> str:
     if normalized in RESERVED_DIGITS:
         raise ValidationError("Alt+1～9 和 Ctrl+1～9（含数字键盘）为保留快捷键。")
     if normalized in RESERVED_ARROWS:
-        raise ValidationError('Alt+方向键已保留给标签切换和区域展开/收起。')
+        raise ValidationError('Alt+方向键及Ctrl+左右键已保留给固定导航。')
     reserved = {"Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Alt+F4"}
     if sys.platform == "darwin":
         reserved.update({"Meta+A", "Meta+C", "Meta+V", "Meta+X", "Meta+Z"})
@@ -257,27 +260,35 @@ class SettingsDialog(QDialog):
         layout.setSpacing(15)
         self.scroll.setWidget(content)
         outer.addWidget(self.scroll)
+        list_title = QLabel('单词列表设置')
+        list_title.setObjectName('title')
+        layout.addWidget(list_title)
+        self._saved_page_size = manager.repository.list_page_size()
+        self.page_size = SettingsNumber(MIN_PAGE_SIZE, MAX_PAGE_SIZE, self._saved_page_size)
+        self.page_size.setAccessibleName('每页最多单词数')
+        list_row = QHBoxLayout()
+        list_row.setSpacing(8)
+        list_row.addWidget(QLabel('每页最多有'))
+        list_row.addWidget(self.page_size)
+        list_row.addWidget(QLabel('个单词'))
+        list_row.addStretch()
+        layout.addLayout(list_row)
+        self.page_size.valueChanged.connect(self.save_page_size)
+        add_settings_separator(layout)
         study_title = QLabel("十七天背单词设置")
         study_title.setObjectName("title")
         layout.addWidget(study_title)
         settings = manager.repository.study_draw_settings()
         self._saved_study_settings = settings
-        self.words_per_group = QSpinBox()
-        self.groups_per_day = QSpinBox()
+        self.words_per_group = SettingsNumber(1, 1000, settings.words_per_group)
+        self.groups_per_day = SettingsNumber(1, 1000, settings.groups_per_day)
         row = QHBoxLayout()
         row.setSpacing(8)
-        for label, editor, value, prefix in (
-            ("每日新增组数", self.groups_per_day, settings.groups_per_day, "每日新背"),
-            ("每组单词数", self.words_per_group, settings.words_per_group, "组，每组"),
+        for label, editor, prefix in (
+            ("每日新增组数", self.groups_per_day, "每日新背"),
+            ("每组单词数", self.words_per_group, "组，每组"),
         ):
             name = QLabel(prefix)
-            editor.setRange(1, 1000)
-            editor.setValue(value)
-            editor.setFixedWidth(30)
-            editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            editor.setStyleSheet(
-                "QSpinBox { padding: 7px 0px; font-size: 11px; }"
-                "QSpinBox::up-button, QSpinBox::down-button { width: 0px; height: 0px; }")
             editor.setAccessibleName(label)
             name.setBuddy(editor)
             row.addWidget(name)
@@ -524,6 +535,25 @@ class SettingsDialog(QDialog):
             else:
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
         return super().eventFilter(target, event)
+
+    def save_page_size(self):
+        value = self.page_size.value()
+        if value == self._saved_page_size:
+            return
+        try:
+            self.manager.repository.write_list_page_size(value)
+        except Exception as error:
+            with QSignalBlocker(self.page_size):
+                self.page_size.setValue(self._saved_page_size)
+            QMessageBox.critical(self, '保存失败', f'单词列表设置保存失败：{error}')
+            return
+        self._saved_page_size = value
+
+    def done(self, result):
+        # Esc and title-bar close commit even the focused input.
+        for editor in (self.page_size, self.words_per_group, self.groups_per_day):
+            editor.interpretText()
+        super().done(result)
 
     def save_study_settings(self):
         settings = StudyDrawSettings(self.words_per_group.value(), self.groups_per_day.value())

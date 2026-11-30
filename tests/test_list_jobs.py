@@ -11,7 +11,7 @@ def test_queries_are_thread_owned_and_only_latest_pending_request_runs(qtbot):
         def __init__(self, path):
             threads.append(get_ident())
 
-        def query_page(self, category, keyword, page_number, anchor_id):
+        def query_page(self, category, keyword, page_number, anchor_id, *, page_size=100):
             threads.append(get_ident())
             calls.append(keyword)
             if keyword == "first":
@@ -49,7 +49,7 @@ def test_success_handler_can_request_another_page_without_false_idle(qtbot):
         def __init__(self, path):
             pass
 
-        def query_page(self, category, keyword, page_number, anchor_id):
+        def query_page(self, category, keyword, page_number, anchor_id, *, page_size=100):
             return page_number
 
         def close(self):
@@ -80,7 +80,7 @@ def test_cancel_rejects_a_completion_already_on_its_way_to_gui(qtbot):
         def __init__(self, path):
             pass
 
-        def query_page(self, *args):
+        def query_page(self, *args, **kwargs):
             ready.set()
             return "old result"
 
@@ -105,7 +105,7 @@ def test_read_error_preserves_worker_for_next_request(qtbot):
         def __init__(self, path):
             pass
 
-        def query_page(self, category, keyword, page_number, anchor_id):
+        def query_page(self, category, keyword, page_number, anchor_id, *, page_size=100):
             if keyword == "fail":
                 raise ValueError("read failed")
             return "recovered"

@@ -146,7 +146,7 @@ def test_failed_alt_reload_keeps_original_focus(window, repo, qtbot, modifier, m
         raise OSError('载入失败')
 
     window.set_filter('study17')
-    button = window.filter_buttons['study17']
+    button = window.study_page.table
     button.setFocus()
     monkeypatch.setattr(repo, 'prepare_study', fail)
     press_tab(window, qtbot, 4, modifier)
@@ -307,13 +307,15 @@ def test_alt_section_collapsing_focused_history_moves_to_word_list(window, qtbot
     assert not window.history_panel.collapsed and window.study_page.table.hasFocus()
 
 
-def test_alt_arrow_legacy_bindings_are_repaired_without_duplicate_defaults(repo, qtbot):
+@pytest.mark.parametrize('chord,action', [('Alt+Left', 'tab_previous'),
+                                        ('Ctrl+Left', 'page_previous'), ('Ctrl+Right', 'page_next')])
+def test_reserved_arrow_legacy_bindings_are_repaired_without_duplicate_defaults(repo, qtbot, chord, action):
     from vocabulary.domain import DEFAULT_SHORTCUTS
     from vocabulary.window import MainWindow
-    repo.write_shortcuts(dict(DEFAULT_SHORTCUTS, save='Alt+Left', add_related=DEFAULT_SHORTCUTS['save']))
+    repo.write_shortcuts(dict(DEFAULT_SHORTCUTS, save=chord, add_related=DEFAULT_SHORTCUTS['save']))
     reopened = MainWindow(repo)
     qtbot.addWidget(reopened)
     assert reopened.shortcuts.values['save'] == DEFAULT_SHORTCUTS['save']
     assert len(set(reopened.shortcuts.values.values())) == len(DEFAULT_SHORTCUTS)
-    assert reopened.shortcuts.active_bindings['Alt+Left'] == 'tab_previous'
+    assert reopened.shortcuts.active_bindings[chord] == action
     reopened._closing = True

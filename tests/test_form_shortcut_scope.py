@@ -12,7 +12,7 @@ def test_form_f1_toggles_draft_and_survives_remapping(window, repo, qtbot, editi
     window.reset_form(entry if editing else WordEntry('new', [Sense('n.', 'meaning')]))
     block = window.blocks[0]
     for control in (block.word, block.phonetic, block.rows[0].translation,
-                    block.rows[0].pos, window.star_button):
+                    block.rows[0].pos):
         control.setFocus()
         before = window.star_button.isChecked()
         qtbot.keyClick(control, Qt.Key.Key_F1)
@@ -35,7 +35,7 @@ def test_form_f1_toggles_draft_and_survives_remapping(window, repo, qtbot, editi
 
 
 @pytest.mark.parametrize("key", [Qt.Key.Key_N, Qt.Key.Key_M, Qt.Key.Key_J, Qt.Key.Key_K, Qt.Key.Key_I])
-@pytest.mark.parametrize("target", ["search", "list", "toolbar", "outer_blank", "form_blank",
+@pytest.mark.parametrize("target", ["search", "list", "outer_blank",
                                   "collapsed", "inline", "study"])
 def test_form_shortcuts_outside_scope_preserve_draft_and_focus(window, repo, qtbot, monkeypatch, target, key):
     entry = repo.save(WordEntry("saved", [Sense("n.", "definition")]))

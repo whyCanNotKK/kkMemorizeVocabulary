@@ -52,8 +52,10 @@ def run_smoke(app, window, directory: Path):
         assert not window.global_hide_button.isChecked()
         assert all(row.hidden for row in window.model.rows)
         assert window.pagination.isVisible()
-        assert len(window.list_state.normal['pending'].entries) <= 500
+        assert len(window.list_state.normal['pending'].entries) <= window.list_state.page_size
         assert window.settings_button.text() == "设置"
+        assert QApplication.focusWidget() is window
+        window.blocks[0].word.setFocus()
         assert window.add_related_button.text().startswith("新增关联词 · ")
         assert window.remove_related_button.isHidden()
         footer = (window.add_related_button, window.remove_related_button,
@@ -213,7 +215,7 @@ def run_smoke(app, window, directory: Path):
         window.grab().save(str(directory / "form-collapsed.png"))
         QTest.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
         QTest.qWait(40)
-        assert not window.form_collapsed and field.hasFocus()
+        assert not window.form_collapsed and window.current_table().hasFocus()
         assert abs(window.editor_panel.height() - expanded_height) <= 2
         report["checks"].append("collapse_expand_and_restore_form")
         for _ in range(3):

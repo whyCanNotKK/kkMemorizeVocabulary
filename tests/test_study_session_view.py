@@ -152,6 +152,28 @@ def test_marks_do_not_write_duration_and_history_reads_only_saved_time(window, r
     assert page.elapsed_label.text() == '7 s' and not page.timer.running
 
 
+def test_completed_button_before_start_preserves_focus_and_database(window, repo, monkeypatch, qtbot):
+    mixed_words(repo)
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: PM))
+    window.set_filter('study17')
+    page = window.study_page
+    page.table.setFocus()
+    before = list(repo.connection.iterdump())
+    pending_ids = [task.entry.id for task in page.tasks]
+
+    for show in (True, False):
+        qtbot.mouseClick(page.completed_button, Qt.MouseButton.LeftButton)
+        assert page.show_completed is show
+        assert page.completed_button.isChecked() is show
+        assert page.completed_button.toolTip() == ('隐藏已完成' if show else '显示已完成')
+        assert page.table.hasFocus()
+        assert [task.entry.id for task in page.tasks] == pending_ids
+        assert not page.completed_tasks
+        assert not page.timer.running and page.timer.duration_seconds() == 0
+        assert repo.study_task_history(PM) is None
+        assert list(repo.connection.iterdump()) == before
+
+
 def test_completed_words_are_below_pending_revealed_and_have_no_mark_actions(window, repo, monkeypatch, qtbot):
     words = mixed_words(repo)
     repo.complete_study(words[0].id, AM)

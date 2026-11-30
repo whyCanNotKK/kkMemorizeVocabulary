@@ -4,7 +4,7 @@ from threading import Event
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
-from .list_query import PageReader, normalize_keyword
+from .list_query import PAGE_SIZE, PageReader, normalize_keyword
 
 
 @dataclass
@@ -16,6 +16,7 @@ class PageRequest:
     page_number: int | None = 1
     anchor_id: int | None = None
     intent: object = None
+    page_size: int = field(default=PAGE_SIZE, kw_only=True)
     _cancelled: Event = field(default_factory=Event, repr=False, compare=False)
 
 
@@ -41,7 +42,7 @@ class _PageWorker(QObject):
                     connection.set_progress_handler(lambda: int(request._cancelled.is_set()), 1000)
                 result = self.reader.query_page(
                     request.category, request.keyword, request.page_number,
-                    request.anchor_id)
+                    request.anchor_id, page_size=request.page_size)
         except Exception as exc:
             error = exc
         finally:
@@ -92,12 +93,13 @@ class ListJobs(QObject):
         self.destroyed.connect(cleanup)
         self._thread.start()
 
-    def request(self, category, keyword="", page_number=1, anchor_id=None, *, revision=0, intent=None):
+    def request(self, category, keyword="", page_number=1, anchor_id=None, *, revision=0, intent=None,
+                page_size=PAGE_SIZE):
         if self._closed:
             raise RuntimeError("分页查询器已关闭。")
         self._serial += 1
         request = PageRequest(self._serial, revision, category, normalize_keyword(keyword),
-                              page_number, anchor_id, intent)
+                              page_number, anchor_id, intent, page_size=page_size)
         self.latest_request = request
         self._events.add(request._cancelled)
         if self._running is not None:

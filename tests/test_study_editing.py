@@ -52,7 +52,7 @@ def test_study_double_click_saves_master_aggregate_and_preserves_progress(
         editor.setPlainText(text)
     monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: StudyContext(AM.day, True)))
     monkeypatch.setattr(repo, 'prepare_study', lambda *args: pytest.fail('editing must not draw words'))
-    window.filter_buttons['study17'].setFocus()  # ordinary focus-out submission
+    window.setFocus()  # ordinary focus-out submission
     qtbot.waitUntil(lambda: page.table.delegate.editor is None)
     qtbot.wait(20)
     current = repo.get(entry.id)

@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from .list_state import ListState
+from .input_focus import preserve_focus
 from .list_sync import CommittedChange, LocationMap, ViewIntent, synchronize
 from .list_jobs import ListJobs
 from .list_query import normalize_keyword
@@ -19,7 +20,7 @@ from .learning import StudyContext
 
 class ListControllerMixin:
     def init_lists(self):
-        self.list_state = ListState()
+        self.list_state = ListState(self.repository.list_page_size())
         self.repository.content_committed = self.external_content_committed
         self.list_jobs = ListJobs(self.repository.path, self)
         self.list_jobs.success.connect(self.list_loaded)
@@ -38,6 +39,21 @@ class ListControllerMixin:
         self._search_timer.timeout.connect(self.run_search)
         self._known_content_revision = getattr(self.repository, 'content_revision', 0)
         self.revealed = self.list_state.normal['pending'].revealed_ids
+
+    def apply_list_page_size(self, page_size):
+        if page_size == self.list_state.page_size:
+            return
+        self._search_timer.stop()
+        self.list_jobs.cancel()
+        self._list_request = None
+        self.cancel_list_intents()
+        self._pending_search_anchor = None
+        keyword = self.applied_keyword()
+        self.list_state.resize_pages(page_size)
+        self._filter_scroll = dict.fromkeys(self._filter_scroll, 0)
+        self._filter_view = {key: (None, False, 0) for key in self._filter_view}
+        if self.filter_name != 'study17':
+            self.request_list(self.filter_name, keyword, 1, intent='restore', force=True)
 
     def applied_keyword(self):
         return self._display_cache.keyword if self._display_cache is not None else ''
@@ -82,6 +98,13 @@ class ListControllerMixin:
 
     def set_list_loading(self, loading):
         self._list_loading = loading
+        focus = QApplication.focusWidget()
+        if loading and focus is not None and any(
+                focus is control or control.isAncestorOf(focus)
+                for control in (self.table, self.pagination, self.export_button, self.global_hide_button)):
+            # Disabling the focused list lets Qt choose the next form input.
+            # Park focus first; request intents restore it after loading.
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
         self.table.setEnabled(not loading)
         self.pagination.set_loading(loading)
         self.list_loading_label.setText('正在搜索…' if normalize_keyword(self.search_box.text()) else '正在加载…')
@@ -104,6 +127,7 @@ class ListControllerMixin:
         if cache is not None and anchor and anchor[0] not in cache.ids:
             cache = None
         action = ViewIntent(intent, anchor, reveal_id).action()
+        action['focus_generation'] = self.input_focus.generation
         if cache is not None and cache.valid and not force:
             self.list_jobs.cancel()
             self._list_request = None
@@ -116,12 +140,13 @@ class ListControllerMixin:
         requested = self.list_jobs.request(
             category, keyword, page_number or 1,
             anchor_id=anchor[0] if anchor else None,
-            revision=self.list_state.revision, intent=action)
+            revision=self.list_state.revision, intent=action, page_size=self.list_state.page_size)
         self._list_request = requested if self._list_loading else None
 
     def list_loaded(self, request, result):
         if (self._closing or request is not self.list_jobs.latest_request
-                or request.revision != self.list_state.revision):
+                or request.revision != self.list_state.revision
+                or result._page_size != self.list_state.page_size):
             return
         if getattr(self.repository, 'content_revision', 0) != self._known_content_revision:
             self._list_request = None
@@ -149,7 +174,16 @@ class ListControllerMixin:
         self.set_list_loading(False)
         # No UI error or retry action: retain the last committed snapshot.
         if self._display_cache is not None:
-            self.pagination.set_page(self._display_cache.page_number, self._display_cache.total)
+            # A resize discarded the other resident pages. Reattach the failed
+            # view so reveal/edit/reorder still operate on its original snapshot.
+            cache = self._display_cache
+            if cache.page_size != self.list_state.page_size:
+                if cache.keyword:
+                    self.list_state.search = cache
+                else:
+                    self.list_state.normal[cache.category] = cache
+            self.pagination.set_page(self._display_cache.page_number, self._display_cache.total,
+                                     self._display_cache.page_size)
             self.search_box.set_result_count(
                 self._display_cache.total if self.applied_keyword() else None)
         else:
@@ -158,7 +192,8 @@ class ListControllerMixin:
         self.restore_loading_focus(request.intent)
 
     def restore_loading_focus(self, action):
-        if (action and action.get('restore_focus')
+        if (self.isActiveWindow() and action and action.get('restore_focus')
+                and action.get('focus_generation', self.input_focus.generation) == self.input_focus.generation
                 and id(QApplication.focusWidget()) == action.get('loading_focus_id')):
             with self.table.preserve_view():
                 self.table.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -176,7 +211,7 @@ class ListControllerMixin:
         for key, label in labels.items():
             self.filter_buttons[key].setText(f'{label}  {cache.counts.get(key, 0)}')
         self.search_box.set_result_count(cache.total if cache.keyword else None)
-        self.pagination.set_page(cache.page_number, cache.total)
+        self.pagination.set_page(cache.page_number, cache.total, cache.page_size)
         shuffle_count = (max(cache.counts.get('pending', 0), cache.counts.get('learned', 0))
                          if cache.category == 'all' else cache.total)
         self.table.set_page_state(cache.category, bool(cache.keyword), shuffle_count)
@@ -211,13 +246,16 @@ class ListControllerMixin:
             self.table.clearSelection()
             self.table.setCurrentIndex(self.model.index(-1, -1))
             self.table.scrollToTop()
-        if action['kind'] == 'enter' and not cache.entries:
+        focus_current = (action.get('focus_generation', self.input_focus.generation) == self.input_focus.generation
+                         and self.input_focus.can_restore())
+        if focus_current and action['kind'] == 'enter' and not cache.entries:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
-        elif action['kind'] in {'top', 'enter', 'activate', 'locate', 'marked'}:
+        elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'marked'}:
             self.focus_list_result(first=top)
+        # Ordinary search updates preserve the actual input/list focus.
         if action['kind'] == 'search':
-            self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
-        if action['kind'] == 'focus_search':
+            self.restore_loading_focus(action)
+        if focus_current and action['kind'] == 'focus_search':
             self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
         if action['kind'] == 'restore':
             self.restore_loading_focus(action)
@@ -303,12 +341,26 @@ class ListControllerMixin:
                           intent='enter')
         return True
 
+    def can_page_from_list(self, focus):
+        return (self.filter_name != 'study17' and focus is self.table and self.table.hasFocus()
+                and self.table.can_navigate_entries() and not self._list_loading
+                and not QApplication.activeModalWidget() and not QApplication.activePopupWidget())
+
+    def change_page_by(self, step):
+        if not self.can_page_from_list(QApplication.focusWidget()):
+            return
+        cache = self._display_cache
+        if cache is not None and cache.page_number is not None:
+            target = cache.page_number + step
+            if 1 <= target <= self.pagination.page_count:
+                self.change_page(target)
+
     def change_page(self, page_number):
         cache = self._display_cache
         if cache is None or self._list_loading or page_number == cache.page_number:
             return
         if not self.current_table().delegate.submit():
-            self.pagination.set_page(cache.page_number, cache.total)
+            self.pagination.set_page(cache.page_number, cache.total, cache.page_size)
             return
         self.cancel_list_intents()
         self.request_list(cache.category, cache.keyword, page_number, intent='top')
@@ -335,7 +387,7 @@ class ListControllerMixin:
             return True
         keyword = normalize_keyword(self.search_box.text())
         cache = self.list_state.normal[key]
-        page = cache.page_number or 1
+        page = (cache.page_number or 1) if cache.page_size == self.list_state.page_size else 1
         anchor = None
         if keyword:
             position = self.list_state.search_positions.get(key)
@@ -385,6 +437,7 @@ class ListControllerMixin:
     def next_global_hidden(self):
         return not self.global_hidden
 
+    @preserve_focus
     def set_global_hidden(self, hidden=None):
         if self._list_loading or (self.filter_name != 'study17' and self.applied_keyword()):
             return
@@ -487,7 +540,7 @@ class ListControllerMixin:
             source = next(i for i, entry in enumerate(cache.entries) if entry.id == entry_id)
             if not 0 <= target_index < len(cache.entries):
                 return
-            orders = self.repository.move_entry(entry_id, (cache.page_number - 1) * 500 + target_index)
+            orders = self.repository.move_entry(entry_id, (cache.page_number - 1) * cache.page_size + target_index)
         except Exception as error:
             self.show_notice(str(error), True)
             return

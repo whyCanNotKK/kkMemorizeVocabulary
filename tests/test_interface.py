@@ -191,12 +191,12 @@ def test_collapse_preserves_draft_focus_and_automatic_height(window, qtbot):
     assert window.form_collapsed and not window.editor_body.isVisible()
     assert window.editor_panel.height() <= 60
     assert window.form_value() == draft and window.is_dirty()
-    assert window.collapse_button.hasFocus()
-    qtbot.keyClick(window.collapse_button, Qt.Key.Key_Space)
+    assert window.table.hasFocus()
+    qtbot.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
     qtbot.wait(30)
     assert not window.form_collapsed and window.editor_body.isVisible()
     assert abs(window.editor_panel.height() - expanded_height) <= 2
-    assert window.form_value() == draft and child.rows[0].translation.hasFocus()
+    assert window.form_value() == draft and window.table.hasFocus()
 
 
 def test_form_grows_with_senses_then_scrolls_at_half_window_and_shrinks(window, qtbot):
@@ -474,12 +474,15 @@ def test_tab_reverse_newline_and_star_space(window, qtbot):
     assert edit.toPlainText() == "line\ntwo"
     window.star_button.setFocus()
     qtbot.keyClick(window.star_button, Qt.Key.Key_Space)
+    assert window.star_button.isChecked()
+    qtbot.mouseClick(window.star_button, Qt.MouseButton.LeftButton)
     assert not window.star_button.isChecked()
     qtbot.keyClick(window.star_button, Qt.Key.Key_I, Qt.KeyboardModifier.ControlModifier)
     assert window.star_button.isChecked()
 
 
 def test_shortcut_update_commits_before_binding_and_changes_hints(window, repo, qtbot, monkeypatch):
+    window.blocks[0].word.setFocus()
     original = window.shortcuts._apply
     observed = []
     def observe(values):
@@ -512,7 +515,7 @@ def test_bad_shortcuts_and_failed_write_keep_existing_binding(window, repo, monk
     assert window.shortcuts.values == old
 
 
-@pytest.mark.parametrize("key", ["Ctrl+A", "Alt+F4", "J", "Ctrl+Tab", "Ctrl+Space"])
+@pytest.mark.parametrize("key", ["Ctrl+A", "Alt+F4", "J", "Ctrl+Tab", "Ctrl+Space", "Ctrl+Left", "Ctrl+Right"])
 def test_reserved_shortcuts_rejected(key):
     with pytest.raises(ValidationError):
         normalize_shortcut(key)
@@ -780,6 +783,7 @@ def test_settings_returns_focus_to_list_preserving_selected_word(window, repo, q
     table.revealRequested.emit(entry.id, True)
     table.setCurrentIndex(table._entry_index(entry.id, 0, 0, 1))
     before = table.view_state()
+    table.setFocus()
     edit = window.blocks[0].rows[0].translation
     if edit.isVisible():
         edit.setFocus()
@@ -790,13 +794,15 @@ def test_settings_returns_focus_to_list_preserving_selected_word(window, repo, q
         getattr(dialog, closing)()
     QTimer.singleShot(30, close)
     qtbot.mouseClick(window.settings_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(table.hasFocus)
+    expected = edit if edit.isVisible() else table
+    qtbot.waitUntil(expected.hasFocus)
     qtbot.wait(20)  # Include deferred dialog teardown and focus restoration.
-    assert table.hasFocus() and not window.settings_button.hasFocus()
+    assert expected.hasFocus() and not window.settings_button.hasFocus()
     assert table.view_state() == before
 
 
-def test_settings_close_focuses_empty_list(window, qtbot):
+def test_settings_close_preserves_empty_list_focus(window, qtbot):
+    window.table.setFocus()
     QTimer.singleShot(30, lambda: QApplication.activeModalWidget().reject())
     qtbot.mouseClick(window.settings_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(window.table.hasFocus)

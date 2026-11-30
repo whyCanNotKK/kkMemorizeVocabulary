@@ -45,6 +45,7 @@ def test_all_shuffle_requires_two_words_in_one_category_and_renames_learned_tab(
 
 def test_related_actions_follow_form_context_and_target(window, qtbot):
     window.reset_form(draft())
+    qtbot.wait(10)
     window.search_box.setFocus()
     assert window.add_related_button.isVisible()
     assert window.add_related_button.text() == '新增关联词'
@@ -61,9 +62,10 @@ def test_related_actions_follow_form_context_and_target(window, qtbot):
     window.add_related_button.setFocus()
     assert window.remove_related_button.isVisible()
     window.save_button.setFocus()
+    assert window.blocks[1].word.hasFocus()
     assert window.add_related_button.isVisible()
     assert window.remove_related_button.isVisible()
-    assert window.remove_related_button.text().startswith('删除末尾关联词')
+    assert window.remove_related_button.text().startswith('删除关联词')
     combo = window.blocks[1].rows[0].pos
     combo.setFocus()
     combo.showPopup()
@@ -149,7 +151,7 @@ def test_definition_shortcuts_target_focused_row_and_update_tooltips(window, qtb
 
 
 @pytest.mark.parametrize("related", [False, True])
-@pytest.mark.parametrize("field", ["pos", "translation", "add_button", "remove_button"])
+@pytest.mark.parametrize("field", ["pos", "translation"])
 def test_delete_shortcut_removes_focused_middle_definition(window, qtbot, monkeypatch, related, field):
     window.reset_form(draft())
     qtbot.wait(10)
@@ -219,8 +221,11 @@ def test_definition_drag_preserves_widgets_and_saves_order(window, repo, qtbot, 
     assert block.rows == [rows[1], rows[2], rows[0]]
     assert other.value() == other_value and not window.shortcuts.suspended
     assert rows[0].translation.toPlainText() == ("child first" if related else "first")
-    assert block.word.nextInFocusChain() is block.phonetic
-    assert block.phonetic.nextInFocusChain() is rows[1].pos
+    block.word.setFocus()
+    qtbot.keyClick(block.word, Qt.Key.Key_Tab)
+    assert block.phonetic.hasFocus()
+    qtbot.keyClick(block.phonetic, Qt.Key.Key_Tab)
+    assert rows[1].pos.hasFocus()
     assert window._save_form()
     saved = repo.get(entry.id) if editing else repo.list_entries()[0]
     senses = saved.related[0].senses if related else saved.senses

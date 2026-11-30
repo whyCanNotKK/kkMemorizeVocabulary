@@ -32,10 +32,11 @@ class PageCache:
     valid: bool = False
     before_id: int | None = None
     after_id: int | None = None
+    page_size: int = PAGE_SIZE
 
     @property
     def page_count(self):
-        return (self.total + PAGE_SIZE - 1) // PAGE_SIZE
+        return (self.total + self.page_size - 1) // self.page_size
 
     @property
     def ids(self):
@@ -48,7 +49,8 @@ class PageCache:
 class ListState:
     """Three normal snapshots and a single shared search snapshot, never page history."""
 
-    def __init__(self):
+    def __init__(self, page_size=PAGE_SIZE):
+        self.page_size = page_size
         self.normal = {category: PageCache(category) for category in CATEGORIES}
         self.search = None
         self.search_positions = {category: PagePosition() for category in CATEGORIES}
@@ -59,7 +61,7 @@ class ListState:
         keyword = normalize_keyword(keyword)
         cache = self.search if keyword else self.normal[category]
         if (cache is None or not cache.valid or cache.category != category
-                or cache.keyword != keyword):
+                or cache.keyword != keyword or cache.page_size != self.page_size):
             return None
         if page_number is not None and cache.page_number != page_number:
             # An empty snapshot has no displayed page, but remains reusable for page 1.
@@ -72,7 +74,8 @@ class ListState:
         keyword = normalize_keyword(result.keyword)
         previous = self.search if keyword else self.normal[result.category]
         same_page = (previous is not None and previous.category == result.category
-                     and previous.keyword == keyword and previous.page_number == result.page_number)
+                     and previous.keyword == keyword and previous.page_number == result.page_number
+                     and previous.page_size == result._page_size)
         position = self.search_positions[result.category] if keyword else None
         restore_position = (position is not None and position.keyword == keyword
                             and position.page_number == result.page_number)
@@ -91,6 +94,7 @@ class ListState:
             total=result.total, counts=dict(result.counts), entries=entries,
             revealed_ids=revealed, valid=True,
             before_id=result.before_id, after_id=result.after_id,
+            page_size=result._page_size,
             view_state=(previous.view_state if same_page else
                         position.view_state if restore_position else EMPTY_VIEW),
             scroll=(previous.scroll if same_page else
@@ -103,8 +107,17 @@ class ListState:
             self.normal[result.category] = cache
         return cache
 
+    def resize_pages(self, page_size):
+        """Discard resident pages; the displayed snapshot remains owned by the window."""
+        self.invalidate()
+        self.bump_revision()
+        self.page_size = page_size
+        self.normal = {category: PageCache(category, page_size=page_size) for category in CATEGORIES}
+        self.search = None
+        self.reset_search_positions('')
+
     def remember_search_position(self):
-        if self.search is not None:
+        if self.search is not None and self.search.page_size == self.page_size:
             self.search_positions[self.search.category] = self.search.position()
 
     def reset_search_positions(self, keyword, *, except_category=None):

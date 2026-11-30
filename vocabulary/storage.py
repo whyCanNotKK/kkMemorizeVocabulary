@@ -20,7 +20,7 @@ from .learning import (STAGE_GAPS, SpellingHideSettings, StudyContext, StudyDraw
                        StudyTaskHistory, next_stage, study_due, study_timestamp)
 from .study_transfer import RECORD_FIELDS, StudyBackup
 from .migration import migrate_database
-from .list_query import (PAGE_SIZE, export_entries as query_export_entries,
+from .list_query import (PAGE_SIZE, MIN_PAGE_SIZE, MAX_PAGE_SIZE, export_entries as query_export_entries,
                          get_entries_by_ids as query_entries_by_ids, query_page)
 
 
@@ -621,6 +621,17 @@ class Repository:
     def shortcuts(self) -> dict[str, str]:
         return {row[0]: row[1] for row in self.connection.execute("SELECT key,value FROM settings")
                 if row[0] in DEFAULT_SHORTCUTS}
+
+    def list_page_size(self) -> int:
+        row = self.connection.execute("SELECT value FROM settings WHERE key='list.page_size'").fetchone()
+        return int(row[0]) if row is not None else PAGE_SIZE
+
+    def write_list_page_size(self, value: int):
+        if type(value) is not int or not MIN_PAGE_SIZE <= value <= MAX_PAGE_SIZE:
+            raise ValidationError(f"每页单词数须为{MIN_PAGE_SIZE}～{MAX_PAGE_SIZE}的整数。")
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('list.page_size',?)",
+                                    (str(value),))
 
     def study_draw_settings(self) -> StudyDrawSettings:
         values = dict(self.connection.execute("""SELECT key,value FROM settings

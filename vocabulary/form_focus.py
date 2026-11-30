@@ -1,4 +1,4 @@
-"""Form context survives passive clicks without retaining an old input target."""
+"""Derive form action context from content focus, preserving it on passive clicks."""
 from PySide6.QtCore import QEvent, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QAbstractSlider, QAbstractSpinBox,
@@ -11,14 +11,13 @@ from .widgets import RelatedIndicator, SenseDragHandle
 
 class FormFocusContext(QObject):
     changed = Signal()
-    blankPressed = Signal()
 
     def __init__(self, panel, window, right_blank_action=None):
         super().__init__(window)
         self.panel, self.window = panel, window
         self.right_blank_action = right_blank_action
         self.active = False
-        panel.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        panel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         app = QApplication.instance()
         app.focusChanged.connect(self._focus_changed)
         app.installEventFilter(self)
@@ -83,14 +82,7 @@ class FormFocusContext(QObject):
                     and not self._interactive(hit, self.panel)
                     and self.right_blank_action(event.globalPosition().toPoint())):
                 return True
-            self._set_active(inside)
+            # Passive clicks retain the actual content focus and its form target.
             if inside and not self._interactive(hit, self.panel):
-                self.blankPressed.emit()
-                self.panel.setFocus(Qt.FocusReason.MouseFocusReason)
-                # Passive child widgets otherwise propagate the same press outside
-                # the panel and would immediately discard the form context again.
                 return True
-            if (not inside and self.contains(app.focusWidget())
-                    and self._belongs_to(hit, self.window) and not self._interactive(hit, self.window)):
-                self.window.setFocus(Qt.FocusReason.MouseFocusReason)
         return False

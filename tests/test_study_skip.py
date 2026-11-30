@@ -199,30 +199,62 @@ def test_skip_does_not_leave_invalid_inline_editor(skip_list, qtbot):
     table.delegate.cancel()
 
 
+def test_shift_enter_cycles_pending_words_backwards_and_preserves_completed_words(skip_list, repo, qtbot):
+    page, words = skip_list
+    table = page.table
+    before = repo.study_backup()
+    # Starting at the first shown word wraps to the last pending word, not 'done'.
+    qtbot.keyClick(table, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert table.currentIndex() == table._entry_index(words[2].id)
+    assert all(row.hidden for row in page.model.rows)
+    qtbot.keyClick(table, Qt.Key.Key_Enter,
+                   Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier)
+    assert table.currentIndex() == table._entry_index(words[1].id)
+    assert words[2].id in page.revealed
+    qtbot.keyClick(table, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert table.currentIndex() == table._entry_index(words[0].id)
+    # First hidden word reveals and stays; a second press wraps and hides all.
+    qtbot.keyClick(table, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert table.currentIndex() == table._entry_index(words[0].id)
+    assert words[0].id in page.revealed
+    qtbot.keyClick(table, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert table.currentIndex() == table._entry_index(words[2].id)
+    assert all(row.hidden for row in page.model.rows)
+    table.select_entry(words[-1].id)
+    qtbot.keyClick(table, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert table.currentIndex() == table._entry_index(words[-1].id)
+    assert repo.study_backup().records == before.records
+    assert repo.study_backup().words == before.words
+
+
 
 @pytest.mark.parametrize('page', ['pending', 'all', 'learned'])
 @pytest.mark.parametrize('count', [1, 3])
-def test_ordinary_enter_reveals_last_then_hides_page_and_wraps(window, repo, qtbot, page, count):
+@pytest.mark.parametrize('backwards', [False, True])
+def test_ordinary_enter_reveals_last_then_hides_page_and_wraps(window, repo, qtbot, page, count, backwards):
     words = [repo.save(WordEntry(f'word-{i}', [Sense('n.', '词')],
                                 [RelatedWord('child', [Sense('n.', '关联')])], learned=page == 'learned'))
              for i in range(count)]
     window.set_filter(page)
     table = window.table
     before = repo.list_entries()
-    table.select_entry(words[-1].id)
+    boundary, destination = (words[0], words[-1]) if backwards else (words[-1], words[0])
+    modifier = Qt.KeyboardModifier.ShiftModifier if backwards else Qt.KeyboardModifier.NoModifier
+    table.select_entry(boundary.id)
     table.setFocus()
-    qtbot.keyClick(table, Qt.Key.Key_Return)
-    assert table.currentIndex() == table._entry_index(words[-1].id)
-    assert all(not row.hidden for row in table.model().rows if row.entry.id == words[-1].id)
-    qtbot.keyClick(table, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
-    assert table.currentIndex() == table._entry_index(words[0].id)
+    qtbot.keyClick(table, Qt.Key.Key_Return, modifier)
+    assert table.currentIndex() == table._entry_index(boundary.id)
+    assert all(not row.hidden for row in table.model().rows if row.entry.id == boundary.id)
+    qtbot.keyClick(table, Qt.Key.Key_Enter, modifier | Qt.KeyboardModifier.KeypadModifier)
+    assert table.currentIndex() == table._entry_index(destination.id)
     assert table.hasFocus() and all(row.hidden for row in table.model().rows)
     assert window.global_hidden and not window.global_hide_button.isChecked()
     assert repo.list_entries() == before
 
 
 @pytest.mark.parametrize('page', ['pending', 'all', 'learned'])
-def test_enter_search_wrap_keeps_results_shown_and_normal_cache_unchanged(window, repo, qtbot, page):
+@pytest.mark.parametrize('backwards', [False, True])
+def test_enter_search_wrap_keeps_results_shown_and_normal_cache_unchanged(window, repo, qtbot, page, backwards):
     outside = repo.save(WordEntry('outside', [Sense('n.', '外部')], learned=page == 'learned'))
     words = [repo.save(WordEntry(f'match-{i}', [Sense('n.', '词')], learned=page == 'learned'))
              for i in range(2)]
@@ -233,16 +265,18 @@ def test_enter_search_wrap_keeps_results_shown_and_normal_cache_unchanged(window
     normal_eye = window.list_state.eye_visible[page]
     window.search_box.setText('match')
     table = window.table
-    table.select_entry(words[-1].id)
+    boundary, destination = (words[0], words[-1]) if backwards else (words[-1], words[0])
+    modifier = Qt.KeyboardModifier.ShiftModifier if backwards else Qt.KeyboardModifier.NoModifier
+    table.select_entry(boundary.id)
     table.setFocus()
-    qtbot.keyClick(table, Qt.Key.Key_Return)
-    assert table.currentIndex() == table._entry_index(words[0].id)
+    qtbot.keyClick(table, Qt.Key.Key_Return, modifier)
+    assert table.currentIndex() == table._entry_index(destination.id)
     assert all(not row.hidden for row in table.model().rows)
     assert window.global_hide_button.isHidden()
     assert normal.revealed_ids == normal_revealed
     assert window.list_state.eye_visible[page] == normal_eye
-    qtbot.keyClick(table, Qt.Key.Key_Return)
-    assert table.currentIndex() == table._entry_index(words[1].id)
+    qtbot.keyClick(table, Qt.Key.Key_Return, modifier)
+    assert table.currentIndex() == table._entry_index(boundary.id)
     assert all(not row.hidden for row in table.model().rows)
     assert normal.revealed_ids == normal_revealed
     assert window.list_state.eye_visible[page] == normal_eye

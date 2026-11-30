@@ -27,7 +27,7 @@ def test_focusing_inputs_appends_without_selecting_existing_content(window, repo
               "translation": window.blocks[0].rows[0].translation,
               "related": window.blocks[1].word,
               "related_translation": window.blocks[1].rows[0].translation}[field]
-    window.save_button.setFocus()
+    window.setFocus()
     editor.setFocus(Qt.FocusReason.TabFocusReason)
     assert caret_at_end(editor)
     before = editor.text() if isinstance(editor, QLineEdit) else editor.toPlainText()
@@ -47,7 +47,7 @@ def test_initial_mouse_focus_goes_to_end_but_subsequent_click_can_place_caret(wi
         editor.setPlainText("first\nlast")
     else:
         editor.setText("first last")
-    window.save_button.setFocus()
+    window.setFocus()
     target = editor.viewport() if multiline else editor
     qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=QPoint(8, 8))
     qtbot.waitUntil(lambda: caret_at_end(editor))
@@ -189,13 +189,14 @@ def test_pos_save_failure_keeps_popup_and_retries(inline, repo, qtbot, monkeypat
 
 
 @pytest.mark.parametrize('background', ['toolbar', 'label', 'window_margin', 'history_header'])
-def test_background_click_releases_button_focus_without_changing_its_checked_state(
+def test_background_click_preserves_list_focus_and_checked_state(
         window, qtbot, monkeypatch, background):
     monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: StudyContext(date(2026, 11, 5), False)))
     window.set_filter('study17')
     page = window.study_page
+    page.table.setFocus()
     qtbot.mouseClick(page.completed_button, Qt.MouseButton.LeftButton)
-    assert page.completed_button.hasFocus() and page.show_completed
+    assert page.table.hasFocus() and page.show_completed
     target, position = {
         'toolbar': (page, QPoint(page.width() // 2, page.completed_button.geometry().center().y())),
         'label': (page.period_label, page.period_label.rect().center()),
@@ -204,11 +205,11 @@ def test_background_click_releases_button_focus_without_changing_its_checked_sta
     }[background]
     qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=position)
     assert not page.completed_button.hasFocus()
-    assert QApplication.focusWidget() is window
+    assert QApplication.focusWidget() is page.table
     assert page.show_completed and page.completed_button.isChecked()
-    assert page.completed_button.focusPolicy() & Qt.FocusPolicy.TabFocus
-    page.completed_button.setFocus(Qt.FocusReason.TabFocusReason)
-    assert page.completed_button.hasFocus()
+    assert not page.completed_button.focusPolicy() & Qt.FocusPolicy.TabFocus
+    page.completed_button.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert page.table.hasFocus() and not page.completed_button.hasFocus()
 
 
 def test_background_focus_release_keeps_tab_selection_and_keyboard_shortcuts(window, qtbot):
@@ -224,19 +225,19 @@ def test_background_focus_release_keeps_tab_selection_and_keyboard_shortcuts(win
 def test_interactive_clicks_and_input_drafts_keep_their_focus_behavior(window, qtbot):
     editor = window.blocks[0].word
     editor.setText('unfinished draft')
-    window.save_button.setFocus()
+    window.setFocus()
     qtbot.mouseClick(editor, Qt.MouseButton.LeftButton)
     assert editor.hasFocus()
     qtbot.mouseClick(window.centralWidget(), Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
-    assert not editor.hasFocus() and editor.text() == 'unfinished draft'
-    assert window.add_related_button.text() == '新增关联词'
+    assert editor.hasFocus() and editor.text() == 'unfinished draft'
+    assert window.add_related_button.text() == '新增关联词 · Ctrl+N'
     window.global_hide_button.setFocus()
     qtbot.mouseClick(window.table.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(15, 20))
-    assert not window.global_hide_button.hasFocus() and window.table.hasFocus()
+    assert not window.global_hide_button.hasFocus() and editor.hasFocus()
 
 
 def test_passive_form_scroll_background_releases_button_focus(window, qtbot):
-    window.save_button.setFocus()
+    window.setFocus()
     qtbot.mouseClick(window.form_content, Qt.MouseButton.LeftButton,
                      pos=QPoint(window.form_content.width() - 2, window.form_content.height() - 2))
     assert not window.save_button.hasFocus()

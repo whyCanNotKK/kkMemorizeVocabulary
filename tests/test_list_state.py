@@ -10,7 +10,7 @@ def result(category="pending", keyword="", page=1, ids=(1, 2), total=1001):
         category=category, keyword=keyword, page_number=page, total=total,
         counts={"all": total, "pending": total, "learned": 0},
         entries=[WordEntry(f"word-{value}", [Sense("n.", "translation")], id=value)
-                 for value in ids], before_id=None, after_id=None)
+                 for value in ids], before_id=None, after_id=None, _page_size=100)
 
 
 def test_normal_pages_replace_history_but_search_is_independent():

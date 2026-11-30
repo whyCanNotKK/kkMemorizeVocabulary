@@ -45,7 +45,7 @@ def assert_selected(table, entry):
 def test_mask_click_reveals_and_selects_clicked_word(review_list, window, qtbot, button):
     table, entries = review_list
     table.setCurrentIndex(index_for(table, entries[-1]))
-    window.filter_buttons[window.filter_name].setFocus()
+    window.setFocus()
     mask = table.visualRect(index_for(table, entries[0], column=2))
     QApplication.clipboard().setText("keep clipboard")
     qtbot.mouseClick(table.viewport(), button, pos=mask.topLeft() + QPoint(40, 18))
@@ -371,6 +371,8 @@ def test_single_reveal_prioritizes_complete_entry(review_list, window, repo, qtb
     (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
     (Qt.Key.Key_Enter, Qt.KeyboardModifier.NoModifier),
     (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
+    (Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier),
+    (Qt.Key.Key_Enter, Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier),
 ])
 def test_enter_reveals_hidden_source_then_skips_without_completing(review_list, window, repo, qtbot, key, modifier):
     table, entries = review_list
@@ -378,7 +380,8 @@ def test_enter_reveals_hidden_source_then_skips_without_completing(review_list, 
     table.setCurrentIndex(index_for(table, entry))
     table.setFocus()
     qtbot.keyClick(table, key, modifier)
-    assert_selected(table, entries[2])
+    destination = entries[0] if modifier & Qt.KeyboardModifier.ShiftModifier else entries[2]
+    assert_selected(table, destination)
     assert table.currentIndex().data(Qt.ItemDataRole.UserRole).hidden
     assert all(not row.hidden for row in table.model().rows if row.entry.id == entry.id)
     if table.study_mode:
@@ -386,7 +389,7 @@ def test_enter_reveals_hidden_source_then_skips_without_completing(review_list, 
     for _ in range(3):
         repeat = QKeyEvent(QEvent.Type.KeyPress, key, modifier, "\r", True, 1)
         QApplication.sendEvent(table, repeat)
-    assert_selected(table, entries[2])  # Holding Enter cannot skip the next word.
+    assert_selected(table, destination)  # Holding Enter cannot skip another word.
     table.revealRequested.emit(entry.id, True)
     table.setCurrentIndex(index_for(table, entry, owner=0, sense=1, column=3))
     with qtbot.assertNotEmitted(table.actionRequested):
@@ -395,18 +398,19 @@ def test_enter_reveals_hidden_source_then_skips_without_completing(review_list, 
     if table.study_mode:
         assert entry.id in {task.entry.id for task in repo.study_tasks(window.study_page.context)}
     assert repo.get(entry.id).learned == entry.learned
-    assert_selected(table, entries[2])
+    assert_selected(table, destination)
     assert table.currentIndex().data(Qt.ItemDataRole.UserRole).hidden
     assert table.hasFocus()
 
 
 @pytest.mark.parametrize("review_list", ["pending", "all", "learned", "study17"], indirect=True)
-def test_enter_requires_selection_and_unmodified_press(review_list, window, qtbot):
+def test_enter_requires_selection_and_supported_modifiers(review_list, window, qtbot):
     table, entries = review_list
     table.setCurrentIndex(index_for(table, entries[0]))
     table.setFocus()
     for modifier in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier,
-                     Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.MetaModifier):
+                     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+                     Qt.KeyboardModifier.MetaModifier):
         with qtbot.assertNotEmitted(table.revealRequested), qtbot.assertNotEmitted(table.actionRequested):
             qtbot.keyClick(table, Qt.Key.Key_Return, modifier)
     assert table.model().rows[0].hidden
@@ -552,7 +556,7 @@ def test_study_completion_selects_same_task_position(review_list, window, qtbot,
     # A related sense's physical row number must not be used as the task number.
     table.setCurrentIndex(index_for(table, entry, owner=0, sense=1, column=3))
     if trigger == "mouse":
-        window.study_page.refresh_button.setFocus()
+        window.setFocus()
         rect = table.visualRect(index_for(table, entry, column=table.action_column))
         qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton,
                         pos=dict(table.action_rects(rect))["study"].center())

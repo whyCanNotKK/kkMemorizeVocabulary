@@ -34,22 +34,25 @@ def test_search_down_selects_first_result_despite_old_selection_and_scroll(windo
             for index in table.selectionModel().selectedRows()} == {results[0].id}
     assert table.visualRect(table.currentIndex()).intersects(table.viewport().rect())
     qtbot.keyClick(table, Qt.Key.Key_Up)
-    assert search.hasFocus() and search.cursorPosition() == len(search.text())
-    qtbot.keyClicks(search, "X")
-    assert search.text() == "matchX"
+    assert table.hasFocus()
+    assert table.currentIndex().data(Qt.ItemDataRole.UserRole).entry.id == results[0].id
+    assert search.text() == "match"
 
 
-def test_up_from_first_group_related_row_returns_to_search(window, qtbot, results):
+def test_up_from_first_group_related_row_stays_in_list(window, qtbot, results):
     table = window.table
     related = next(i for i, row in enumerate(window.model.rows)
                    if row.entry.id == results[0].id and row.owner == 0)
     table.setCurrentIndex(window.model.index(related, 3))
     table.setFocus()
     qtbot.keyClick(table, Qt.Key.Key_Up)
-    assert window.search_box.hasFocus()
+    assert table.hasFocus()
+    assert table.currentIndex() == table._entry_index(results[0].id)
+    assert {index.data(Qt.ItemDataRole.UserRole).entry.id
+            for index in table.selectionModel().selectedRows()} == {results[0].id}
 
 
-def test_up_from_second_result_stops_at_first_before_returning(window, qtbot, results):
+def test_up_from_second_result_stops_at_first_and_keeps_list_focus(window, qtbot, results):
     table = window.table
     table.select_entry(results[1].id)
     table.setFocus()
@@ -58,8 +61,11 @@ def test_up_from_second_result_stops_at_first_before_returning(window, qtbot, re
     assert table.currentIndex().data(Qt.ItemDataRole.UserRole).entry.id == results[0].id
     qtbot.keyClick(table, Qt.Key.Key_W)
     assert table.hasFocus()
-    qtbot.keyClick(table, Qt.Key.Key_Up)
-    assert window.search_box.hasFocus()
+    for _ in range(3):
+        qtbot.keyClick(table, Qt.Key.Key_Up)
+        assert table.hasFocus()
+        assert table.currentIndex() == table._entry_index(results[0].id)
+    assert window.search_box.text() == "match"
 
 
 @pytest.mark.parametrize('key', [Qt.Key.Key_Down, Qt.Key.Key_Return, Qt.Key.Key_Enter])

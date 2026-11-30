@@ -1,24 +1,20 @@
-"""Fixed word-page navigation; page changes are committed by the window after loading."""
+"""Bounded page-number navigation, committed only after a successful load."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from .widgets import button
+from .list_query import PAGE_SIZE
 
 
-class _PageInput(QLineEdit):
-    cancelled = Signal()
-    focusLeft = Signal()
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
-            self.cancelled.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    def focusOutEvent(self, event):
-        super().focusOutEvent(event)
-        self.focusLeft.emit()
+def page_slots(page_number, page_count):
+    """Return ascending page numbers and individual, non-interactive ellipsis slots."""
+    if page_count <= 11:
+        return list(range(1, page_count + 1))
+    if page_number <= 6:
+        return [*range(1, 9), None, None, page_count]
+    if page_number >= page_count - 5:
+        return [1, None, None, *range(page_count - 7, page_count + 1)]
+    return [1, None, None, *range(page_number - 2, page_number + 3), None, None, page_count]
 
 
 class PaginationBar(QWidget):
@@ -29,110 +25,90 @@ class PaginationBar(QWidget):
         self.page_number = None
         self.page_count = 0
         self.total = 0
-        self.page_size = 500
+        self.page_size = PAGE_SIZE
         self.loading = False
+        self.page_buttons = {}
+        self._slots = []
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 4, 12, 4)
         layout.setSpacing(6)
-        self.first_button = button("首页", self, quiet=True)
-        self.previous_button = button("上一页", self, quiet=True)
-        self.page_label = QLabel("第", self)
-        self.page_input = _PageInput(self)
-        self.page_input.setAccessibleName("跳转到分页")
-        self.page_input.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.page_input.setFixedWidth(64)
-        self.pages_label = QLabel(self)
-        self.next_button = button("下一页", self, quiet=True)
-        self.last_button = button("末页", self, quiet=True)
-        self.summary_label = QLabel(self)
-        self.summary_label.setObjectName("muted")
-        self.loading_label = QLabel("正在加载…", self)
-        self.loading_label.setObjectName("muted")
-        for control in (self.first_button, self.previous_button, self.page_label,
-                        self.page_input, self.pages_label, self.next_button, self.last_button):
-            layout.addWidget(control)
+        for _ in range(11):
+            slot = QWidget(self)
+            slot_layout = QHBoxLayout(slot)
+            slot_layout.setContentsMargins(0, 0, 0, 0)
+            control = button('', slot)
+            control.setObjectName('pageNumber')
+            control.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+            control.setToolTip('Ctrl+←/→')
+            slot.setToolTip('Ctrl+←/→')
+            control.clicked.connect(lambda checked=False, control=control: self._request(control.property('page')))
+            ellipsis = QLabel('...', slot)
+            ellipsis.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ellipsis.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            ellipsis.setObjectName('muted')
+            slot_layout.addWidget(control)
+            slot_layout.addWidget(ellipsis)
+            layout.addWidget(slot)
+            self._slots.append((slot, control, ellipsis))
         layout.addStretch(1)
+        self.loading_label = QLabel('正在加载…', self)
+        self.loading_label.setObjectName('muted')
+        self.summary_label = QLabel(self)
+        self.summary_label.setObjectName('muted')
         layout.addWidget(self.loading_label)
         layout.addWidget(self.summary_label)
-        self.first_button.clicked.connect(lambda: self._request(1))
-        self.previous_button.clicked.connect(lambda: self._request((self.page_number or 1) - 1))
-        self.next_button.clicked.connect(lambda: self._request((self.page_number or 1) + 1))
-        self.last_button.clicked.connect(lambda: self._request(self.page_count))
-        self.page_input.textChanged.connect(self._filter_digits)
-        self.page_input.returnPressed.connect(self._submit)
-        self.page_input.editingFinished.connect(self._restore_input)
-        self.page_input.cancelled.connect(self._restore_input)
-        self.page_input.focusLeft.connect(self._restore_input)
         self.set_page(None, 0)
 
-    def set_page(self, page_number, total, page_size=500):
+    def set_page(self, page_number, total, page_size=PAGE_SIZE):
         if page_size < 1 or total < 0:
-            raise ValueError("分页数量无效。")
+            raise ValueError('分页数量无效。')
         self.total, self.page_size = total, page_size
         self.page_count = (total + page_size - 1) // page_size
         self.page_number = (max(1, min(page_number or 1, self.page_count))
                             if self.page_count else None)
-        self.pages_label.setText(f"/ {self.page_count} 页")
-        if self.page_number is None:
-            self.summary_label.setText("共 0 个主词")
-        else:
-            first = (self.page_number - 1) * page_size + 1
-            last = min(self.page_number * page_size, total)
-            self.summary_label.setText(f"共 {total} 个主词 · 当前 {first}–{last}")
-        self._restore_input()
+        self._render_slots()
         self._update_controls()
+
+    def _render_slots(self):
+        pages = page_slots(self.page_number, self.page_count)
+        width = max(36, self.fontMetrics().horizontalAdvance('8' * len(str(self.page_count))) + 20)
+        self.page_buttons = {}
+        for index, (slot, control, ellipsis) in enumerate(self._slots):
+            slot.setFixedSize(width, 36)
+            if index >= len(pages):
+                slot.hide()
+                continue
+            page = pages[index]
+            control.setVisible(page is not None)
+            ellipsis.setVisible(page is None)
+            control.setProperty('page', page)
+            active = page is not None and page == self.page_number
+            control.setProperty('active', active)
+            control.style().unpolish(control)
+            control.style().polish(control)
+            if page is not None:
+                control.setText(str(page))
+                control.setAccessibleName(f'第 {page} 页' + ('，当前页' if active else ''))
+                self.page_buttons[page] = control
+            slot.show()
 
     def set_loading(self, loading):
         self.loading = bool(loading)
         self._update_controls()
 
     def _update_controls(self):
-        available = bool(self.page_count) and not self.loading
-        self.first_button.setEnabled(available and self.page_number > 1)
-        self.previous_button.setEnabled(available and self.page_number > 1)
-        self.next_button.setEnabled(available and self.page_number < self.page_count)
-        self.last_button.setEnabled(available and self.page_number < self.page_count)
-        self.page_input.setEnabled(available)
-        for control in (self.page_label, self.page_input, self.pages_label):
-            control.setVisible(bool(self.page_count))
+        for page, control in self.page_buttons.items():
+            control.setEnabled(not self.loading and page != self.page_number)
         self.loading_label.setVisible(self.loading)
         if self.loading:
-            self.summary_label.setText("正在更新数量…")
+            self.summary_label.setText('正在更新数量…')
         elif self.page_number is None:
-            self.summary_label.setText("共 0 个主词")
+            self.summary_label.setText('当前 0–0')
         else:
             first = (self.page_number - 1) * self.page_size + 1
             last = min(self.page_number * self.page_size, self.total)
-            self.summary_label.setText(f"共 {self.total} 个主词 · 当前 {first}–{last}")
-
-    def _filter_digits(self, value):
-        filtered = "".join(character for character in value if "0" <= character <= "9")
-        if filtered != value:
-            position = self.page_input.cursorPosition()
-            before = value[:position]
-            cursor = sum("0" <= character <= "9" for character in before)
-            self.page_input.setText(filtered)
-            self.page_input.setCursorPosition(cursor)
-
-    def _restore_input(self):
-        self.page_input.setText("" if self.page_number is None else str(self.page_number))
-
-    def _submit(self):
-        value = self.page_input.text()
-        if value and not self.loading and self.page_count:
-            digits = value.lstrip("0") or "0"
-            maximum = str(self.page_count)
-            # Compare decimal strings before conversion: arbitrary long input
-            # still clamps correctly, including pasted leading zeroes.
-            too_large = len(digits) > len(maximum) or (len(digits) == len(maximum) and digits > maximum)
-            target = self.page_count if too_large else max(1, int(digits))
-            self._request(target)
-        else:
-            self._restore_input()
+            self.summary_label.setText(f'当前 {first}–{last}')
 
     def _request(self, target):
-        if not self.loading and self.page_count:
-            target = max(1, min(target, self.page_count))
-            self.page_input.setText(str(target))
-            if target != self.page_number:
-                self.pageRequested.emit(target)
+        if not self.loading and target in self.page_buttons and target != self.page_number:
+            self.pageRequested.emit(target)

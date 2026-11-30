@@ -81,7 +81,7 @@ def test_spelling_hides_related_names_and_phonetics_but_preserves_definitions(
     if reset == 'error':
         qtbot.keyClicks(table, 'x')
     elif reset == 'focus':
-        window.study_page.refresh_button.setFocus()
+        window.setFocus()
         table.setFocus()
     else:
         qtbot.keyClick(table, Qt.Key.Key_Escape if reset == 'escape' else Qt.Key.Key_Backspace)
@@ -192,7 +192,7 @@ def test_progress_resets_on_context_change(practice, window, qtbot, transition):
     elif transition == "selection":
         table.clearSelection()
     elif transition == "focus":
-        window.study_page.refresh_button.setFocus()
+        window.setFocus()
     elif transition == "page":
         window.set_filter("pending")
     elif transition == "refresh":
@@ -248,7 +248,7 @@ def test_no_selection_or_focus_prevents_practice(practice, window, qtbot):
     qtbot.keyClicks(table, "n")
     assert row_for(table, entry).hidden
     table.select_entry(entry.id)
-    window.study_page.refresh_button.setFocus()
+    window.setFocus()
     qtbot.keyClicks(table, "n")
     assert row_for(table, entry).hidden
 
@@ -339,7 +339,7 @@ def test_spelling_visibility_only_changes_painted_content(practice, window, qtbo
         table.set_entry_revealed(entry.id, False)
         table.set_entry_revealed(entry.id, True)
     else:
-        window.study_page.refresh_button.setFocus()
+        window.setFocus()
         table.setFocus()
     assert table.study_input.position == 0
     assert table.viewport().grab(rect).toImage() == original

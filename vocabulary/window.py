@@ -19,7 +19,7 @@ from .unsaved_input_dialog import UnsavedInputDialog
 from .import_dialog import ImportConflictDialog
 from .related_dialog import LinkQuestion, RelatedConflictDialog
 from .related_links import name as related_name
-from .input_focus import InputFocusPolicy
+from .input_focus import InputFocusPolicy, preserve_focus
 from .pos_picker import PosPicker
 from .form_reorder import FormReorderDrag
 from .form_focus import FormFocusContext
@@ -48,13 +48,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self._filter_view = {key: (None, False, 0) for key in self._filter_scroll}
         self.edit_id = None
         self.active_block = None
-        self._last_form_focus = None
-        self._related_focus_target = None
         self.blocks = []
         self.duplicate_id = None
         self._closing = False
         self.form_collapsed = False
-        self._collapsed_focus = None
         self.setWindowTitle("kkMemorizeVocabulary")
         self.setWindowIcon(icon("book", ACCENT))
         self.resize(1040, 820)
@@ -85,6 +82,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             filters.addWidget(control)
         self.settings_button = button("设置", quiet=True)
         self.settings_button.setIcon(icon("settings"))
+        self.settings_button.setToolTip("设置 · Esc")
         self.settings_button.clicked.connect(self.open_settings)
         filters.addWidget(self.settings_button)
         filters.addStretch()
@@ -149,7 +147,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         layout.addWidget(list_panel, 1)
         self.review_keys = ReviewKeyRouter(
             list_panel, lambda: self.study_page.table if self.filter_name == "study17" else self.table,
-            self.search_box, self.enter_search_results)
+            self.search_box, self.enter_search_results, self.open_settings_from_list)
 
         editor_panel = QFrame()
         self.editor_panel = editor_panel
@@ -259,6 +257,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
             fixed[action] = (chord,)
             callbacks[action] = callback
         scoped = {"focus_search": self.can_focus_search}
+        for action, chord, step in (('page_previous', 'Ctrl+Left', -1), ('page_next', 'Ctrl+Right', 1)):
+            fixed[action] = (chord,)
+            callbacks[action] = lambda step=step: self.change_page_by(step)
+            scoped[action] = self.can_page_from_list
         for action in ("add_related", "remove_related", "add_sense", "remove_sense"):
             scoped[action] = self.can_use_form_shortcuts
         scoped['important'] = self.can_toggle_important
@@ -277,11 +279,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.form_drag.activeChanged.connect(self.form_drag_changed)
         self.form_focus = FormFocusContext(self.editor_panel, self, self.copy_form_blank)
         self.form_focus.changed.connect(self.related_context_changed)
-        self.form_focus.blankPressed.connect(self.clear_related_target)
         self.reset_form()
         self.refresh()
         QApplication.instance().focusChanged.connect(self.focus_changed)
-        QTimer.singleShot(0, self.blocks[0].word.setFocus)
+        QTimer.singleShot(0, self.setFocus)
         self.busy_overlay = BusyOverlay(self)
 
     def copy_text(self, text):
@@ -351,7 +352,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         else:
             self.toast.dismiss()
 
-    def set_form_collapsed(self, collapsed, *, restore_focus=True):
+    def set_form_collapsed(self, collapsed):
         if self.filter_name == 'study17':
             return
         if collapsed == self.form_collapsed:
@@ -359,11 +360,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.toast.dismiss()
         if collapsed:
             focus = QApplication.focusWidget()
-            candidate = focus if focus and self.editor_body.isAncestorOf(focus) else self._last_form_focus
-            self._collapsed_focus = candidate if (candidate and shiboken6.isValid(candidate)
-                                                  and self.editor_body.isAncestorOf(candidate)) else None
-            if restore_focus and focus and self.editor_body.isAncestorOf(focus):
-                self.collapse_button.setFocus()
+            if focus and self.editor_body.isAncestorOf(focus):
+                self.restore_list_focus()
             self.editor_body.hide()
         else:
             self.editor_body.show()
@@ -374,9 +372,6 @@ class MainWindow(ListControllerMixin, QMainWindow):
         label = f"{'展开' if collapsed else '收起'}{self.form_title.text()}区域"
         self.collapse_button.setToolTip(label + (' · Alt+↑' if collapsed else ' · Alt+↓'))
         self.collapse_button.setAccessibleName(label)
-        if restore_focus and not collapsed and self._collapsed_focus and shiboken6.isValid(self._collapsed_focus):
-            widget = self._collapsed_focus
-            QTimer.singleShot(0, lambda: self.restore_input_focus(widget))
 
     def set_current_section_collapsed(self, collapsed):
         studying = self.filter_name == 'study17'
@@ -391,7 +386,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         if studying:
             self.history_panel.set_collapsed(collapsed)
         else:
-            self.set_form_collapsed(collapsed, restore_focus=False)
+            self.set_form_collapsed(collapsed)
         if focus and shiboken6.isValid(focus) and focus.isVisible():
             focus.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
@@ -497,7 +492,6 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def reset_form(self, entry=None):
         self.form_drag.cancel()
-        self._related_focus_target = None
         if entry is not None:
             self.set_form_collapsed(False)
         self.active_block = None
@@ -545,13 +539,6 @@ class MainWindow(ListControllerMixin, QMainWindow):
     def related_context_changed(self):
         if self._closing:
             return
-        if not self.form_focus.active:
-            self._related_focus_target = None
-        self.update_related_actions()
-
-    def clear_related_target(self):
-        self._related_focus_target = self.active_block = None
-        self._last_form_focus = self._collapsed_focus = None
         self.update_related_actions()
 
     def form_value(self):
@@ -608,19 +595,23 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def update_tab_order(self):
         self.schedule_editor_resize()
-        chain = [*self.filter_buttons.values(), self.settings_button, self.search_box, self.global_hide_button,
-                 self.import_button, self.export_button, self.table,
-                 self.pagination.first_button, self.pagination.previous_button, self.pagination.page_input,
-                 self.pagination.next_button, self.pagination.last_button,
-                 self.study_page.refresh_button, self.study_page.timer_button, self.study_page.completed_button,
-                 self.study_page.table,
-                 self.history_panel.collapse_button, self.history_panel.table, self.collapse_button]
-        for block in self.blocks:
-            chain.extend(block.input_order())
-        chain.extend([self.add_related_button, self.remove_related_button,
-                      self.cancel_button, self.star_button, self.save_button])
+        chain = [field for block in self.blocks for field in block.input_order()]
         for first, second in zip(chain, chain[1:]):
             QWidget.setTabOrder(first, second)
+
+    def focusNextPrevChild(self, next):
+        focus = QApplication.focusWidget()
+        if (self.editor_panel.isVisible() and not QApplication.activeModalWidget()
+                and not QApplication.activePopupWidget()):
+            inputs = [field for block in self.blocks for field in block.input_order()
+                      if field.isVisible() and field.isEnabled()]
+            if focus in inputs:
+                target = inputs[(inputs.index(focus) + (1 if next else -1)) % len(inputs)]
+                target.setFocus(Qt.FocusReason.TabFocusReason if next else Qt.FocusReason.BacktabFocusReason)
+                return True
+        # Qt must not use Tab to enter word editing from a non-editing area.
+        # Inline editors handle their own traversal in the table delegate.
+        return True
 
     def focus_changed(self, old, new):
         if self._closing:
@@ -635,16 +626,11 @@ class MainWindow(ListControllerMixin, QMainWindow):
         target = next((block for block in self.blocks if new is block or
                        (new is not None and block.isAncestorOf(new))), None)
         self.active_block = target
-        if target is not None:
-            self._related_focus_target = target
-        elif new not in (self.add_related_button, self.remove_related_button):
-            self._related_focus_target = None
         keys = self.shortcuts.labels()
         self.update_related_actions()
         for block in self.blocks:
             block.set_shortcuts(keys)
         if target:
-            self._last_form_focus = new
             self.form_scroll.ensureWidgetVisible(new, 10, 12)
             # Newly added blocks may not have their final layout until the next event.
             QTimer.singleShot(0, lambda: self.ensure_focus_visible(new))
@@ -716,7 +702,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         block = self.add_block(related=True, position=position)
         self.form_changed()
         self.update_tab_order()
-        QTimer.singleShot(0, lambda: self.restore_input_focus(block.word))
+        self.input_focus.defer_focus(block.word)
 
     def related_action_block(self):
         if not self.form_focus.active:
@@ -724,14 +710,9 @@ class MainWindow(ListControllerMixin, QMainWindow):
         target = self.focused_block()
         if target is not None:
             return target
-        # Clicking a footer action moves focus away from its input before clicked is emitted.
-        if QApplication.focusWidget() in (self.add_related_button, self.remove_related_button):
-            return self._related_focus_target if self._related_focus_target in self.blocks else None
         return None
 
     def remove_focused_related(self):
-        if not self.form_focus.active:
-            return
         target = self.related_action_block()
         if target not in self.blocks[1:]:
             target = self.blocks[-1] if len(self.blocks) > 1 else None
@@ -741,8 +722,11 @@ class MainWindow(ListControllerMixin, QMainWindow):
     def remove_related(self, block):
         if block not in self.blocks[1:]:
             return
+        snapshot = self.input_focus.capture()
+        focused = QApplication.focusWidget()
+        removing_focus = focused is not None and block.isAncestorOf(focused)
         if block.has_content() and not confirm_remove(self.remove_related_button, "确认删除关联词"):
-            self.restore_input_focus(block.word)
+            self.input_focus.restore(snapshot)
             return
         position = self.blocks.index(block)
         self.blocks.remove(block)
@@ -754,7 +738,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.update_related_actions()
         self.form_changed()
         self.update_tab_order()
-        self.restore_input_focus(self.blocks[min(position, len(self.blocks) - 1)].word)
+        if removing_focus:
+            self.restore_input_focus(self.blocks[min(position, len(self.blocks) - 1)].word)
+        else:
+            self.input_focus.restore(snapshot)
 
     def add_sense(self):
         block = self.focused_block()
@@ -820,6 +807,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.blocks[0].word.setFocus()
         return True
 
+    @preserve_focus
     def save_with_links(self, draft, baseline, *, inline=False):
         plan = self.repository.prepare_links(draft, baseline, inline=inline)
         if plan.conflicts:
@@ -905,6 +893,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.set_form_collapsed(False)
         return self._save_form()
 
+    @preserve_focus
     def resolve_dirty(self):
         if not self.is_dirty():
             return True
@@ -925,12 +914,15 @@ class MainWindow(ListControllerMixin, QMainWindow):
         if self.edit_id is None and not self.is_dirty():
             return
         prompt = "取消当前编辑？" if self.edit_id is not None else "清空当前输入？"
+        snapshot = self.input_focus.capture()
         dialog = DraftResetDialog(self.cancel_button, prompt, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.input_focus.can_restore()
             self.reset_form()
-            QTimer.singleShot(0, lambda: self.restore_input_focus(self.blocks[0].word))
+            self.input_focus.defer_focus(self.blocks[0].word)
         else:
-            self.restore_input_focus(self.cancel_button)
+            self.input_focus.restore(snapshot)
+            QTimer.singleShot(0, lambda: self.input_focus.restore(snapshot, deferred=False))
         dialog.deleteLater()
 
     def before_inline(self):
@@ -1039,6 +1031,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.list_action(row.entry.id, 'edit')
 
     def confirm_word_removal(self, entry_id):
+        snapshot = self.input_focus.capture_action()
         table = self.current_table()
         index = table._entry_index(entry_id, column=table.action_column)
         row = index.data(Qt.ItemDataRole.UserRole)
@@ -1054,14 +1047,24 @@ class MainWindow(ListControllerMixin, QMainWindow):
         for control in (dialog.confirm_button, dialog.cancel_button):
             control.setAutoDefault(True)
         try:
-            return dialog.exec() == QDialog.DialogCode.Accepted
+            confirmed = dialog.exec() == QDialog.DialogCode.Accepted
+            if confirmed:
+                self.restore_list_focus()
+            else:
+                self.input_focus.restore(snapshot)
+            return confirmed
         finally:
             dialog.deleteLater()
-            self.restore_list_focus()
-            # Modal teardown may restore the old focus after exec() returns.
-            QTimer.singleShot(0, self.restore_list_focus)
 
 
+
+    def open_settings_from_list(self):
+        if (self._list_loading or self.busy_overlay.active or self.form_drag.active
+                or self.shortcuts.suspended or self.current_table().horizontalHeader()._resize_drag is not None):
+            return
+        self.open_settings()
+
+    @preserve_focus
     def open_settings(self):
         if not self.current_table().delegate.submit():
             return
@@ -1071,12 +1074,11 @@ class MainWindow(ListControllerMixin, QMainWindow):
                                     set_study_new_words=self.set_study_new_words)
             dialog.spellingVisibilityChanged.connect(self.study_page.set_spelling_settings)
             dialog.exec()
+            self.apply_list_page_size(dialog._saved_page_size)
             dialog.deleteLater()
         finally:
             self.shortcuts.set_suspended(False)
-            self.restore_list_focus()
-            # Qt restores the modal parent's old focus during dialog teardown.
-            QTimer.singleShot(0, self.restore_list_focus)
+
 
     def set_study_new_words(self, enabled, context):
         # Save the live clock before a draw can reopen a completed task or change its totals.
@@ -1109,6 +1111,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.request_list(cache.category, cache.keyword, cache.page_number or 1,
                               self.current_anchor(), force=True)
 
+    @preserve_focus
     def export_words(self):
         if self.busy_overlay.active or self._list_loading:
             return
@@ -1140,6 +1143,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         finally:
             self.shortcuts.set_suspended(False)
 
+    @preserve_focus
     def import_words(self):
         if self.busy_overlay.active:
             return
@@ -1199,6 +1203,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         finally:
             dialog.deleteLater()
 
+    @preserve_focus
     def export_study_progress(self):
         if self.busy_overlay.active:
             return
@@ -1242,6 +1247,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             return 'words'
         return 'cancel'
 
+    @preserve_focus
     def import_study_progress(self, backup=None, *, require_choice=False, source=None):
         if self.busy_overlay.active:
             return
@@ -1299,8 +1305,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
                 self.restore_input_focus(table)
 
     def restore_input_focus(self, widget):
-        if not self._closing and shiboken6.isValid(widget) and widget.isVisible():
-            self.activateWindow()
+        if not self._closing and shiboken6.isValid(widget) and widget.isVisible() and self.input_focus.can_restore():
             widget.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def resizeEvent(self, event):

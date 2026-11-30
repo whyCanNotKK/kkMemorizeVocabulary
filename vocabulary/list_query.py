@@ -8,7 +8,9 @@ import sqlite3
 from .domain import RelatedWord, Sense, WordEntry
 
 
-PAGE_SIZE = 500
+PAGE_SIZE = 100
+MIN_PAGE_SIZE = 5
+MAX_PAGE_SIZE = 500
 _CATEGORIES = {"pending": "learned=0", "all": "1", "learned": "learned=1"}
 
 

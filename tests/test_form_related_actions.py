@@ -29,7 +29,7 @@ def test_add_button_is_always_available_but_shortcut_requires_form_control(windo
     before = list(window.blocks)
     focus_target(window, qtbot, target)
     assert window.add_related_button.isVisible()
-    if target in ('search', 'list', 'outer_blank', 'form_blank'):
+    if target in ('search', 'list'):
         assert window.add_related_button.text() == window.add_related_button.toolTip() == '新增关联词'
     else:
         assert window.add_related_button.text() == '新增关联词 · Ctrl+N'
@@ -38,10 +38,10 @@ def test_add_button_is_always_available_but_shortcut_requires_form_control(windo
     else:
         qtbot.keyClick(QApplication.focusWidget() or window, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
     qtbot.wait(10)
-    if trigger == 'shortcut' and target in ('search', 'list', 'outer_blank', 'form_blank'):
+    if trigger == 'shortcut' and target in ('search', 'list'):
         assert window.blocks == before
         return
-    index = 1 if target == 'main' else len(before)
+    index = 1 if target == 'main' else (2 if target in ('outer_blank', 'form_blank', 'save') else len(before))
     created = window.blocks[index]
     assert created not in before and created.word.hasFocus()
     assert window.blocks[:index] == before[:index]
@@ -55,8 +55,7 @@ def test_delete_last_uses_the_existing_delete_function(window, qtbot, monkeypatc
     before = list(window.blocks)
     focus_target(window, qtbot, target)
     assert window.remove_related_button.isVisible()
-    assert window.remove_related_button.text() == ('删除末尾关联词' if target == 'form_blank'
-                                                 else '删除末尾关联词 · Ctrl+M')
+    assert window.remove_related_button.text() == ('删除末尾关联词 · Ctrl+M' if target == 'main' else '删除关联词 · Ctrl+M')
     removed = []
     remove = window.remove_related
     monkeypatch.setattr(window, 'remove_related', lambda block: (removed.append(block), remove(block)))
@@ -65,14 +64,12 @@ def test_delete_last_uses_the_existing_delete_function(window, qtbot, monkeypatc
         qtbot.mouseClick(window.remove_related_button, Qt.MouseButton.LeftButton)
     else:
         qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_M, Qt.KeyboardModifier.ControlModifier)
-    if trigger == 'shortcut' and target == 'form_blank':
-        assert removed == [] and window.blocks == before
-        return
-    assert removed == [before[-1]] and window.blocks == before[:-1]
-    assert window.blocks[-1].word.hasFocus()
+    index = len(before) - 1 if target == 'main' else 1
+    assert removed == [before[index]] and window.blocks == before[:index] + before[index+1:]
+    assert window.blocks[0 if target == 'main' else 1].word.hasFocus()
 
 
-@pytest.mark.parametrize('target', ['search', 'list', 'outer_blank'])
+@pytest.mark.parametrize('target', ['search', 'list'])
 def test_outside_form_offers_delete_last_without_dispatching_shortcut(window, qtbot, target):
     populate(window, qtbot)
     before = list(window.blocks)
@@ -83,19 +80,17 @@ def test_outside_form_offers_delete_last_without_dispatching_shortcut(window, qt
     assert window.blocks == before
 
 
-def test_blank_click_clears_input_target_and_hints(window, qtbot):
+def test_blank_click_preserves_input_target_and_hints(window, qtbot):
     populate(window, qtbot)
-    focus_target(window, qtbot, 'form_blank')
-    assert window.focused_block() is None
-    assert window.add_related_button.text() == '新增关联词'
-    assert window.remove_related_button.text() == '删除末尾关联词'
-    focus_target(window, qtbot, 'outer_blank')
-    assert window.add_related_button.text() == '新增关联词'
-    assert window.remove_related_button.isVisible()
-    assert window.remove_related_button.text() == '删除末尾关联词'
+    for target in ('form_blank', 'outer_blank'):
+        focus_target(window, qtbot, target)
+        assert window.focused_block() is window.blocks[1]
+        assert window.blocks[1].word.hasFocus()
+        assert window.add_related_button.text() == '新增关联词 · Ctrl+N'
+        assert window.remove_related_button.text() == '删除关联词 · Ctrl+M'
 
 
-@pytest.mark.parametrize('target', ['search', 'list', 'outer_blank', 'form_blank'])
+@pytest.mark.parametrize('target', ['search', 'list'])
 def test_plain_delete_button_removes_current_last_and_hides_only_when_empty(window, qtbot, monkeypatch, target):
     populate(window, qtbot)
     window.move_form_related(0, 2)
@@ -130,7 +125,7 @@ def test_delete_last_uses_current_draft_order_and_confirmation(window, qtbot, mo
     with monkeypatch.context() as patch:
         patch.setattr('vocabulary.window.confirm_remove', lambda *args: False)
         window.remove_focused_related()
-    assert window.blocks == before and before[-1].word.hasFocus()
+    assert window.blocks == before and before[0].word.hasFocus()
     focus_target(window, qtbot, 'form_blank')
     monkeypatch.setattr('vocabulary.window.confirm_remove', lambda *args: True)
     window.remove_focused_related()

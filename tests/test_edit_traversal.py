@@ -94,7 +94,7 @@ def test_tooltip_aims_f2_without_crossing_groups_or_stealing_input_focus(edit_li
     tooltip(other)
     assert table.currentIndex() == original
     target = table._entry_index(entries[0].id, 0, 1, 3)
-    control = window.study_page.refresh_button if table.study_mode else window.search_box
+    control = window if table.study_mode else window.search_box
     control.setFocus()
     tooltip(target)
     assert control.hasFocus() and table.currentIndex() == original
@@ -152,7 +152,7 @@ def test_keyboard_location_change_disables_stationary_mouse_target(edit_list, wi
         table = window.current_table()
     elif operation == 'tab':
         qtbot.keyClick(table, Qt.Key.Key_Tab)
-        assert not table.hasFocus()
+        # A study page with collapsed history may have no other Tab stop.
         table.setFocus()
     else:
         qtbot.keyClick(table, Qt.Key.Key_Down if operation == 'down' else Qt.Key.Key_Up)
@@ -333,11 +333,11 @@ def test_f2_storage_failure_keeps_editor_and_unsaved_text(edit_list, repo, qtbot
     assert editor.toPlainText() == 'unsaved meaning' and repo.get(entries[0].id) == entries[0]
 
 
-def test_tab_traverses_all_fields_in_both_directions_and_stops_at_edges(edit_list, repo, qtbot, monkeypatch):
+def test_tab_cycles_current_entry_fields_in_both_directions(edit_list, repo, qtbot, monkeypatch):
     table, entries = edit_list
     before = repo.study_backup()
     monkeypatch.setattr(repo, 'prepare_study', lambda *args: pytest.fail('editing must not draw words'))
-    expected = [(entry.id, owner, sense, column) for entry in entries
+    expected = [(entry.id, owner, sense, column) for entry in entries[:1]
                 for owner in (-1, 0)
                 for sense, column in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3)]]
     table.edit(table.model().index(0, 1))
@@ -349,7 +349,7 @@ def test_tab_traverses_all_fields_in_both_directions_and_stops_at_edges(edit_lis
             assert table.delegate.editor.phonetic.hasFocus()
         qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
         qtbot.wait(5)  # pending refresh must not destroy the next editor
-    assert table.delegate.editor is None
+    assert field(table) == expected[0] and table.delegate.editor.hasFocus()
     last = expected[-1]
     table.edit_field(last)
     for target in reversed(expected):
@@ -359,8 +359,7 @@ def test_tab_traverses_all_fields_in_both_directions_and_stops_at_edges(edit_lis
             assert table.delegate.editor.hasFocus()
         qtbot.keyClick(table.delegate.editor, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
         qtbot.wait(5)
-    assert table.delegate.editor is None
-    assert table.hasFocus()
+    assert field(table) == expected[-1] and table.delegate.editor.hasFocus()
     assert repo.study_backup() == before
 
 
@@ -388,7 +387,7 @@ def test_tab_saves_and_backtab_reads_latest_value(edit_list, repo, qtbot):
 def test_tab_continues_past_deleted_fields(window, repo, qtbot, column, step, next_field):
     entry = repo.save(WordEntry('main', [Sense('n.', 'first'), Sense('v.', 'second')],
                                 [RelatedWord('child', [Sense('n.', 'child')])]))
-    following = repo.save(WordEntry('next', [Sense('n.', 'next')]))
+    repo.save(WordEntry('next', [Sense('n.', 'next')]))
     window.reveal(entry.id, True)
     table = window.table
     table.edit(table._entry_index(entry.id, 0 if column == 1 else -1, 0, column))
@@ -401,8 +400,7 @@ def test_tab_continues_past_deleted_fields(window, repo, qtbot, column, step, ne
     else:
         editor.setPlainText(' \n ')
     qtbot.keyClick(editor, Qt.Key.Key_Tab if step == 1 else Qt.Key.Key_Backtab)
-    destination = following if (column, step) == (1, 1) else entry
-    assert field(table) == (destination.id, *next_field)
+    assert field(table) == (entry.id, *next_field)
     saved = repo.get(entry.id)
     if column == 1:
         assert not saved.related and saved.senses == entry.senses
@@ -478,7 +476,7 @@ def test_tab_does_not_edit_wrong_entry_when_saved_name_stops_matching_search(win
     assert table.model().rows[0].entry.text == 'alphabet'
 
 
-def test_tab_skips_search_result_removed_by_clearing_translation(window, repo, qtbot):
+def test_tab_ends_editing_when_cleared_translation_removes_search_result(window, repo, qtbot):
     entry = repo.save(WordEntry('alpha', [Sense('n.', 'match'), Sense('v.', 'another')]))
     # Both results must match by translation so search ranking keeps alpha first.
     next_entry = repo.save(WordEntry('next', [Sense('n.', 'match')]))
@@ -489,7 +487,8 @@ def test_tab_skips_search_result_removed_by_clearing_translation(window, repo, q
     editor.clear()
     qtbot.keyClick(editor, Qt.Key.Key_Tab)
     assert repo.get(entry.id).senses == [Sense('v.', 'another')]
-    assert field(table) == (next_entry.id, -1, 0, 1)
+    assert table.delegate.editor is None and table.hasFocus()
+    assert table.model().rows[0].entry.id == next_entry.id
 
 
 def test_edit_completion_trims_outer_whitespace_and_preserves_internal_content(edit_list, repo, qtbot):

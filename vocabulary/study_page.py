@@ -1,4 +1,6 @@
 """Study projection with a frozen date/period and a separate live task clock."""
+from .input_focus import preserve_focus
+
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -77,7 +79,7 @@ class StudyPage(QWidget):
         self.completed_button.setFixedSize(36, 36)
         self.completed_button.setIconSize(QSize(20, 20))
         self.completed_button.setCheckable(True)
-        self.completed_button.clicked.connect(self.toggle_completed)
+        self.completed_button.clicked.connect(lambda checked: self.toggle_completed(checked))
         toolbar.addWidget(self.completed_button)
         layout.addLayout(toolbar)
         self.timer.changed.connect(self.update_timer_button)
@@ -104,6 +106,7 @@ class StudyPage(QWidget):
         self._interval_display.setInterval(70_000)
         self._interval_display.timeout.connect(self.update_interval)
 
+    @preserve_focus
     def reload(self):
         return self.load(StudyContext.now(), generate=True)
 
@@ -215,6 +218,7 @@ class StudyPage(QWidget):
         self.completed_button.style().unpolish(self.completed_button)
         self.completed_button.style().polish(self.completed_button)
 
+    @preserve_focus
     def toggle_completed(self, show):
         if not self.table.delegate.submit():
             self.completed_button.setChecked(self.show_completed)
@@ -376,6 +380,7 @@ class StudyPage(QWidget):
             self.error.emit(str(error))
             return False
 
+    @preserve_focus
     def toggle_timer(self):
         if not self.table.delegate.submit():
             return

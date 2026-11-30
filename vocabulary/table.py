@@ -1407,19 +1407,17 @@ class WordTable(QTableView):
         current = index.data(Qt.ItemDataRole.UserRole)
         target = (current.entry.id, current.owner, current.sense, index.column())
         fields = []
-        for row in self.model().rows:
-            if not row.first:
-                continue
-            for owner, word in [(-1, row.entry), *enumerate(row.entry.related)]:
-                fields.append((row.entry.id, owner, 0, 1))
-                for sense in range(len(word.senses)):
-                    fields.extend((row.entry.id, owner, sense, column) for column in (2, 3))
+        for owner, word in [(-1, current.entry), *enumerate(current.entry.related)]:
+            fields.append((current.entry.id, owner, 0, 1))
+            for sense in range(len(word.senses)):
+                fields.extend((current.entry.id, owner, sense, column) for column in (2, 3))
         position = fields.index(target)
         if not self.delegate.submit():
             return
         visible_ids = ({row.entry.id for row in self.model().rows}
                        if self.delegate.removed_field is not None else None)
-        for number in range(position + step, len(fields) if step > 0 else -1, step):
+        for offset in range(1, len(fields) + 1):
+            number = (position + offset * step) % len(fields)
             destination = self.delegate.target_after_removal(fields[number])
             if destination is not None and (visible_ids is None or destination[0] in visible_ids):
                 self._backtab_edit_target = destination if step < 0 and destination[3] == 1 else None
@@ -1647,6 +1645,14 @@ class WordTable(QTableView):
                 self._copy_press = (QPersistentModelIndex(index), event.position().toPoint())
         super().mousePressEvent(event)
 
+    def cancelable_action_at(self, point):
+        """Whether this press may open a cancellable destructive/edit action."""
+        index = self.indexAt(point)
+        row = index.data(Qt.ItemDataRole.UserRole)
+        return (row is not None and index.column() == self.action_column
+                and any(action in ('trash', 'edit') and rect.contains(point)
+                        for action, rect in self.action_rects(self.visualRect(index), row)))
+
     def _reveal_mask(self, index, point):
         if not self.delegate.mask_hit(index, point):
             return False
@@ -1816,10 +1822,11 @@ class WordTable(QTableView):
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 current = self.currentIndex()
                 row = current.data(Qt.ItemDataRole.UserRole)
-                if (modifiers == Qt.KeyboardModifier.NoModifier and not event.isAutoRepeat()
+                if (modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier)
+                        and not event.isAutoRepeat()
                         and row is not None and self.selectionModel().isSelected(current)):
-                    self.skip_entry(row.entry.id)
-                if modifiers == Qt.KeyboardModifier.NoModifier:
+                    self.skip_entry(row.entry.id, -1 if modifiers == Qt.KeyboardModifier.ShiftModifier else 1)
+                if modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier):
                     event.accept()
                     return
             if self.study_mode and self._study_key(event):
@@ -1891,7 +1898,7 @@ class WordTable(QTableView):
         task = self.model().study_tasks.get(entry_id)
         return task is not None and self.spelling_hide_settings.hides(task.entry, task.stage)
 
-    def skip_entry(self, entry_id):
+    def skip_entry(self, entry_id, step=1):
         if not self.delegate.submit() or not self.can_navigate_entries():
             return
         self.reset_mouse_target()
@@ -1901,20 +1908,20 @@ class WordTable(QTableView):
         source = next((row for row in rows if row.first and row.entry.id == entry_id), None)
         if source is None or entry_id not in pending:
             return
-        last = entry_id == pending[-1]
+        boundary = entry_id == pending[-1 if step > 0 else 0]
         if source.hidden:
             self.set_entry_revealed(entry_id, True)
             source = next((row for row in self.model().rows if row.first and row.entry.id == entry_id), None)
             if source is None or source.hidden:
                 return
-            if last:
+            if boundary:
                 self.setFocus()
                 return
         self.cancel_pending_copy()
         self.reset_study_input()
-        if last and not self.search_active:
+        if boundary and not self.search_active:
             self.entryCycleRestartRequested.emit()
-        self.select_entry(pending[(pending.index(entry_id) + 1) % len(pending)], scroll=True)
+        self.select_entry(pending[(pending.index(entry_id) + step) % len(pending)], scroll=True)
         self.setFocus()
 
     def _study_key(self, event):
@@ -1971,6 +1978,10 @@ class WordTable(QTableView):
     def focusInEvent(self, event):
         self.reset_mouse_target()
         super().focusInEvent(event)
+
+    def focusNextPrevChild(self, next):
+        self.reset_mouse_target()
+        return super().focusNextPrevChild(next)
 
     def focusOutEvent(self, event):
         self.reset_mouse_target()

@@ -42,7 +42,7 @@ def test_empty_page_has_no_invented_page(repo):
         assert page.counts == {"pending": 0, "all": 0, "learned": 0}
 
 
-def test_page_is_500_complete_groups_and_fetches_no_other_aggregates(repo, monkeypatch):
+def test_page_is_100_complete_groups_and_fetches_no_other_aggregates(repo, monkeypatch):
     entries = [add(repo, f"word-{i}", f"meaning-{i}",
                    [RelatedWord(f"child-{i}", [Sense("v.", "one"), Sense("adj.", "two")])])
                for i in range(PAGE_SIZE + 3)]

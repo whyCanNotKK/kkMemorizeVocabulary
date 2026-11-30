@@ -268,6 +268,14 @@ class PosCombo(QComboBox):
 
     def eventFilter(self, obj, event):
         if obj is self.view() and event.type() == QEvent.Type.KeyPress:
+            if (event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
+                    and not event.modifiers() & ~Qt.KeyboardModifier.ShiftModifier):
+                backwards = (event.key() == Qt.Key.Key_Backtab
+                             or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                self.hidePopup()
+                self.setFocus()
+                self.focusNextPrevChild(not backwards)
+                return True
             if self._clear_selection(event):
                 return True
             if self._digit(event):
@@ -537,7 +545,11 @@ class WordBlock(QFrame):
         self._refresh_actions()
         self.changed.emit()
         self.structureChanged.emit()
-        QTimer.singleShot(0, row.pos.setFocus)
+        policy = getattr(self.window(), 'input_focus', None)
+        if policy:
+            policy.defer_focus(row.pos)
+        else:
+            QTimer.singleShot(0, row.pos.setFocus)
 
     def remove_last_sense(self):
         self.remove_sense(self.rows[-1])
@@ -545,14 +557,23 @@ class WordBlock(QFrame):
     def remove_sense(self, row):
         if len(self.rows) <= 1:
             return
+        policy = getattr(self.window(), 'input_focus', None)
+        snapshot = policy.capture() if policy else None
+        focused = QApplication.focusWidget()
+        removing_focus = focused is not None and row.isAncestorOf(focused)
         if row.has_content() and not confirm_remove(row.remove_button, "确认删除释义"):
+            if policy:
+                policy.restore(snapshot)
             return
         index = self.rows.index(row)
         self._remove_row(row)
         self._refresh_actions()
         self.changed.emit()
         self.structureChanged.emit()
-        self.rows[min(index, len(self.rows) - 1)].translation.setFocus()
+        if removing_focus:
+            self.rows[min(index, len(self.rows) - 1)].translation.setFocus()
+        elif policy:
+            policy.restore(snapshot)
 
     def _remove_row(self, row):
         self.rows.remove(row)

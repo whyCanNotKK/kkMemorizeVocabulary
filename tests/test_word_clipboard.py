@@ -197,6 +197,10 @@ def test_focus_routes_form_and_list_and_keeps_search_inert(window, repo, qtbot):
     numeric(qtbot, 1)
     assert decode(clip()).text == form.text
     window.global_hide_button.setFocus()
+    assert window.search_box.hasFocus()
+    numeric(qtbot, 1)
+    assert decode(clip()).text == form.text
+    window.table.setFocus()
     numeric(qtbot, 1)
     assert decode(clip()).text == entry.text
     assert window.filter_name == "pending" and repo.get(entry.id) == entry

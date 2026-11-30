@@ -3,8 +3,9 @@ from datetime import date
 from threading import Event
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from vocabulary.domain import RelatedWord, Sense, WordEntry
 from vocabulary.learning import StudyContext
@@ -31,6 +32,7 @@ def settled(qtbot, window, *, category=None, keyword=None, page=None):
 
 @pytest.fixture
 def make_window(qtbot, themed_app, repo):
+    repo.write_list_page_size(500)
     windows = []
 
     def make():
@@ -39,8 +41,7 @@ def make_window(qtbot, themed_app, repo):
         qtbot.addWidget(value)
         value.show()
         value.activateWindow()
-        # The initial form-focus singleShot must finish before testing a focus
-        # handoff from the search box or a deferred editor.
+        # Let the initial window focus settle before testing explicit handoffs.
         qtbot.wait(30)
         settled(qtbot, value)
         return value
@@ -70,6 +71,121 @@ def test_initial_window_loads_only_first_500_and_page_changes_are_real_queries(
     assert [entry.id for entry in window._display_cache.entries] == ids[500:]
     assert window.pagination.page_count == 2
     assert window.table.currentIndex().data(Qt.ItemDataRole.UserRole).entry.id == ids[500]
+
+
+def test_default_size_and_resize_query_only_the_active_page(make_window, repo, qtbot, monkeypatch):
+    repo.write_list_page_size(100)
+    ids = seed(repo, 123)
+    calls = []
+    original = PageReader.query_page
+
+    def read(reader, *args, **kwargs):
+        calls.append((args, kwargs))
+        return original(reader, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', read)
+    window = make_window()
+    assert len(window._display_cache.entries) == 100 and len(calls) == 1
+    window.change_page(2)
+    settled(qtbot, window, page=2)
+    window.set_global_hidden(False)
+    calls.clear()
+    window.apply_list_page_size(5)
+    settled(qtbot, window, page=1)
+    assert len(calls) == 1 and calls[0][1]['page_size'] == 5
+    assert window._display_cache.page_count == window.pagination.page_count == 25
+    assert window._display_cache.ids == set(ids[:5])
+    assert window._display_cache.revealed_ids == set(ids[:5])
+    assert all(not cache.entries for key, cache in window.list_state.normal.items() if key != 'pending')
+    window.change_page(2)
+    settled(qtbot, window, page=2)
+    calls.clear()
+    window.move_word(ids[6], 0)
+    assert not calls
+    assert [entry.id for entry in repo.query_page('pending', page_number=2, page_size=5).entries[:2]] == [ids[6], ids[5]]
+    assert [entry.id for entry in repo.query_page('pending', page_size=5).entries] == ids[:5]
+
+
+def test_resize_during_old_read_rejects_old_result(make_window, repo, qtbot, monkeypatch):
+    seed(repo, 123)
+    window = make_window()
+    started, release = Event(), Event()
+    original = PageReader.query_page
+
+    def read(reader, *args, **kwargs):
+        if kwargs['page_size'] == 500:
+            started.set()
+            assert release.wait(5)
+        return original(reader, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', read)
+    window.refresh()
+    try:
+        qtbot.waitUntil(started.is_set)
+        window.apply_list_page_size(25)
+        release.set()
+        settled(qtbot, window, page=1)
+        assert window._display_cache.page_size == 25
+        assert len(window._display_cache.entries) == 25
+    finally:
+        release.set()
+
+
+def test_resize_read_failure_preserves_snapshot_size(make_window, repo, qtbot, monkeypatch):
+    seed(repo, 501)
+    window = make_window()
+    window.change_page(2)
+    settled(qtbot, window, page=2)
+    previous = window._display_cache
+    original = PageReader.query_page
+
+    def fail(*args, **kwargs):
+        raise OSError('read failed')
+
+    monkeypatch.setattr(PageReader, 'query_page', fail)
+    window.apply_list_page_size(25)
+    qtbot.waitUntil(lambda: not window._list_loading)
+    assert window._display_cache is previous and not previous.valid
+    assert window.pagination.page_size == 500 and window.pagination.page_number == 2
+    assert window.pagination.summary_label.text() == '当前 501–501'
+    window.set_global_hidden(False)
+    assert previous.revealed_ids == previous.ids
+    window.set_global_hidden(True)
+    assert not previous.revealed_ids
+    window.reveal(previous.entries[0].id, True)
+    assert previous.revealed_ids == previous.ids
+    monkeypatch.setattr(PageReader, 'query_page', original)
+    window.set_filter('pending')
+    settled(qtbot, window, page=1)
+    assert window._display_cache.page_size == 25
+
+
+def test_resize_keeps_search_and_defers_reads_while_studying(make_window, repo, qtbot, monkeypatch):
+    seed(repo, 123)
+    window = make_window()
+    window.search_box.setText('word')
+    settled(qtbot, window, keyword='word')
+    window.apply_list_page_size(25)
+    settled(qtbot, window, keyword='word', page=1)
+    assert len(window._display_cache.entries) == 25
+    assert window.search_box.text() == 'word'
+    assert len(window._display_cache.revealed_ids) == 25
+    window.set_filter('study17')
+    original = PageReader.query_page
+    calls = []
+
+    def read(reader, *args, **kwargs):
+        calls.append(True)
+        return original(reader, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', read)
+    tasks = list(window.study_page.tasks)
+    window.apply_list_page_size(5)
+    qtbot.wait(30)
+    assert not calls and window.study_page.tasks == tasks
+    window.set_filter('all')
+    settled(qtbot, window, category='all', keyword='word', page=1)
+    assert len(calls) == 1 and len(window._display_cache.entries) == 5
 
 
 def test_debounce_and_early_enter_share_the_latest_query_intent(
@@ -265,7 +381,7 @@ def test_normal_tab_caches_and_study_content_are_independent(
     assert {row.entry.id for row in window.model.rows if not row.hidden} == {ids[0]}
 
 
-def test_search_tab_waits_for_requery_before_editing_logical_next_word(
+def test_search_tab_waits_for_requery_before_cycling_current_word(
         make_window, repo, qtbot):
     ids = seed(repo)
     window = make_window()
@@ -278,7 +394,7 @@ def test_search_tab_waits_for_requery_before_editing_logical_next_word(
     qtbot.waitUntil(lambda: not window._list_loading and window.table.delegate.editor is not None,
                     timeout=3000)
     row = window.table.delegate.edit_index.data(Qt.ItemDataRole.UserRole)
-    assert row.entry.id == ids[1]
+    assert row.entry.id == ids[0]
     assert window.table.delegate.edit_index.column() == 1
     assert repo.get(ids[0]).senses[0].translation == "updated translation"
 
@@ -423,8 +539,8 @@ def test_second_page_drag_uses_category_offset_and_keeps_first_page_unchanged(ma
     assert not window._list_loading
     assert window._display_cache.page_number == 2
     assert [entry.id for entry in window._display_cache.entries[:2]] == [ids[501], ids[500]]
-    assert [entry.id for entry in repo.query_page('pending', page_number=1).entries] == ids[:500]
-    assert [entry.id for entry in repo.query_page('pending', page_number=2).entries[:2]] == [ids[501], ids[500]]
+    assert [entry.id for entry in repo.query_page('pending', page_number=1, page_size=500).entries] == ids[:500]
+    assert [entry.id for entry in repo.query_page('pending', page_number=2, page_size=500).entries[:2]] == [ids[501], ids[500]]
 
 
 @pytest.mark.parametrize("new_text,expected", [("banana", []), ("apple-pie", ["apple-pie"])])
@@ -469,18 +585,18 @@ def test_inactive_sense_location_survives_deletion(make_window, repo, qtbot, sel
     assert row.entry.id == entry.id and not row.hidden
 
 
-def test_failed_page_request_restores_committed_page_input(make_window, repo, qtbot, monkeypatch):
+def test_failed_page_request_preserves_committed_page_highlight(make_window, repo, qtbot, monkeypatch):
     seed(repo, 501)
     window = make_window()
     def fail(*args, **kwargs):
         raise OSError("injected page failure")
     monkeypatch.setattr(PageReader, "query_page", fail)
-    qtbot.mouseClick(window.pagination.next_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(window.pagination.page_buttons[2], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: not window._list_loading)
-    assert window.pagination.page_input.text() == "1"
+    assert window.pagination.page_buttons[1].property('active')
     assert window._display_cache.page_number == 1
     assert len(window._display_cache.entries) == 500
-    assert window.pagination.next_button.isEnabled()
+    assert window.pagination.page_buttons[2].isEnabled()
 
 
 def test_form_reorder_tracks_duplicate_senses_by_original_widgets(make_window, repo, qtbot):
@@ -582,3 +698,153 @@ def test_import_later_failure_still_presents_committed_words(make_window, repo, 
     assert errors == ["later stage failed"]
     assert window._display_cache.total == 4
     assert "new" in [entry.text for entry in window._display_cache.entries]
+
+@pytest.mark.parametrize('category', ['pending', 'all', 'learned'])
+@pytest.mark.parametrize('search', [False, True])
+def test_ctrl_arrows_page_real_queries_once_and_keep_list_focus(
+        make_window, repo, qtbot, monkeypatch, category, search):
+    repo.import_entries([WordEntry(f'word-{number:04}', [Sense('n.', 'definition')],
+                                   learned=category == 'learned') for number in range(1001)])
+    window = make_window()
+    window.set_filter(category)
+    settled(qtbot, window, category=category)
+    if search:
+        window.search_box.setText('word')
+        settled(qtbot, window, keyword='word')
+    calls = []
+    original = PageReader.query_page
+
+    def read(self, *args, **kwargs):
+        calls.append(args)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', read)
+    table = window.table
+    table.setFocus()
+    table.clearSelection()
+    qtbot.keyClick(table, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+    assert not calls and table.hasFocus()
+    qtbot.keyClick(table, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+    settled(qtbot, window, page=2)
+    assert table.hasFocus() and window.pagination.page_buttons[2].property('active')
+    assert table.currentIndex().data(Qt.ItemDataRole.UserRole).entry.id == window._display_cache.entries[0].id
+    assert table.verticalScrollBar().value() == 0
+    assert all(row.hidden is not search for row in window.model.rows)
+    assert len(calls) == 1
+    QApplication.sendEvent(table, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right,
+                                           Qt.KeyboardModifier.ControlModifier, '', True))
+    qtbot.wait(10)
+    assert window._display_cache.page_number == 2 and len(calls) == 1
+    qtbot.keyClick(table, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+    settled(qtbot, window, page=3)
+    assert len(window._display_cache.entries) == 1
+    qtbot.keyClick(table, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+    assert len(calls) == 2 and window._display_cache.page_number == 3
+    qtbot.keyClick(table, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+    settled(qtbot, window, page=2)
+    qtbot.mouseClick(window.pagination.page_buttons[1], Qt.MouseButton.LeftButton)
+    settled(qtbot, window, page=1)
+    assert len(calls) == 4 and table.hasFocus()
+    assert window.applied_keyword() == ('word' if search else '')
+
+
+def test_ctrl_arrows_leave_inputs_buttons_and_study_page_alone(make_window, repo, qtbot):
+    seed(repo, 501)
+    window = make_window()
+    table = window.table
+    word = window._display_cache.entries[0]
+    table.revealRequested.emit(word.id, True)
+    assert table.edit_field((word.id, -1, 0, 3))
+    editor = table.delegate.editor
+    editor.setPlainText('unsaved two words')
+    editor.setFocus()
+    editor.moveCursor(editor.textCursor().MoveOperation.End)
+    qtbot.keyClick(editor, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+    assert editor.textCursor().position() < len(editor.toPlainText())
+    assert table.delegate.editor is editor and editor.toPlainText() == 'unsaved two words'
+    assert repo.get(word.id).senses[0].translation == 'definition'
+    table.delegate.cancel()
+    for control in (window.search_box, window.blocks[0].word, window.settings_button,
+                    window.pagination.page_buttons[2]):
+        control.setFocus()
+        assert not window.shortcuts.action_enabled('page_next', control)
+        qtbot.keyClick(control, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+        assert window._display_cache.page_number == 1
+    window.set_filter('study17')
+    window.study_page.table.setFocus()
+    assert not window.shortcuts.action_enabled('page_next', window.study_page.table)
+    qtbot.keyClick(window.study_page.table, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+    assert window.filter_name == 'study17' and window.pagination.isHidden()
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_ctrl_paging_never_transfers_focus_to_form_during_loading(
+        make_window, repo, qtbot, monkeypatch, failure):
+    seed(repo, 501)
+    window = make_window()
+    window.table.setFocus()
+    started, release = Event(), Event()
+    original = PageReader.query_page
+
+    def read(self, *args, **kwargs):
+        started.set()
+        release.wait(timeout=3)
+        if failure:
+            raise OSError('injected page failure')
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', read)
+    transitions = []
+    def record(old, new):
+        if new is not None:
+            transitions.append(new)
+
+    app = QApplication.instance()
+    app.focusChanged.connect(record)
+    try:
+        qtbot.keyClick(window.table, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+        qtbot.waitUntil(started.is_set, timeout=2000)
+        assert window._list_loading
+        assert not any(window.editor_panel.isAncestorOf(widget) for widget in transitions)
+        assert app.focusWidget() is window
+        release.set()
+        qtbot.waitUntil(lambda: not window._list_loading, timeout=3000)
+        assert window._display_cache.page_number == (1 if failure else 2)
+        assert window.table.hasFocus()
+        assert not any(window.editor_panel.isAncestorOf(widget) for widget in transitions)
+    finally:
+        release.set()
+        app.focusChanged.disconnect(record)
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_late_page_result_does_not_steal_new_input_focus(make_window, repo, qtbot, monkeypatch, fail):
+    seed(repo, 12)
+    window = make_window()
+    window.apply_list_page_size(5)
+    settled(qtbot, window, page=1)
+    entered, release = Event(), Event()
+    query = PageReader.query_page
+
+    def blocked(self, category, keyword='', page_number=1, *args, **kwargs):
+        if page_number == 2:
+            entered.set()
+            release.wait(5)
+            if fail:
+                raise OSError('query failed')
+        return query(self, category, keyword, page_number, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', blocked)
+    window.table.setFocus()
+    try:
+        qtbot.mouseClick(window.pagination.page_buttons[2], Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(entered.is_set)
+        field = window.blocks[0].word
+        qtbot.mouseClick(field, Qt.MouseButton.LeftButton)
+        qtbot.wait(1)
+        field.setText('keep editing')
+        window._baseline = window.form_value()
+        field.setSelection(0, 4)
+    finally:
+        release.set()
+    settled(qtbot, window, page=1 if fail else 2)
+    assert field.hasFocus() and field.selectedText() == 'keep'
