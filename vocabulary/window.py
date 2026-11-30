@@ -357,11 +357,12 @@ class MainWindow(ListControllerMixin, QMainWindow):
             return
         if collapsed == self.form_collapsed:
             return
+        if not self.table.delegate.submit():
+            self.collapse_button.setChecked(self.form_collapsed)
+            return
         self.toast.dismiss()
         if collapsed:
-            focus = QApplication.focusWidget()
-            if focus and self.editor_body.isAncestorOf(focus):
-                self.restore_list_focus()
+            self.restore_list_focus()
             self.editor_body.hide()
         else:
             self.editor_body.show()
@@ -372,21 +373,23 @@ class MainWindow(ListControllerMixin, QMainWindow):
         label = f"{'展开' if collapsed else '收起'}{self.form_title.text()}区域"
         self.collapse_button.setToolTip(label + (' · Alt+↑' if collapsed else ' · Alt+↓'))
         self.collapse_button.setAccessibleName(label)
+        if not collapsed:
+            self.restore_input_focus(self.blocks[0].word)
 
     def set_current_section_collapsed(self, collapsed):
         studying = self.filter_name == 'study17'
         current = self.history_panel.collapsed if studying else self.form_collapsed
         if current == collapsed or self.current_table().dragging or self.form_drag.active:
             return
+        if not studying:
+            self.set_form_collapsed(collapsed)
+            return
         focus = QApplication.focusWidget()
-        hidden = self.history_panel.table if studying else self.editor_body
+        hidden = self.history_panel.table
         if collapsed and focus and (focus is hidden or hidden.isAncestorOf(focus)):
             focus = self.current_table()
             self.restore_list_focus()
-        if studying:
-            self.history_panel.set_collapsed(collapsed)
-        else:
-            self.set_form_collapsed(collapsed)
+        self.history_panel.set_collapsed(collapsed)
         if focus and shiboken6.isValid(focus) and focus.isVisible():
             focus.setFocus(Qt.FocusReason.ShortcutFocusReason)
 

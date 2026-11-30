@@ -246,25 +246,61 @@ def test_alt_vertical_arrows_set_section_state_and_keep_list_focus(window, qtbot
         press_arrow(window, qtbot, key)
         qtbot.wait(10)
         assert collapsed() is expected
-        assert table.hasFocus() and table.view_state()[:2] == state[:2]
+        target = table if expected or page == 'study17' else window.blocks[0].word
+        assert target.hasFocus() and table.view_state()[:2] == state[:2]
         assert button.toolTip().endswith(' · Alt+↑' if expected else ' · Alt+↓')
 
 
-def test_alt_section_does_not_restore_old_form_focus_and_preserves_search_focus(window, qtbot):
+@pytest.mark.parametrize('source', ['mouse', 'keyboard'])
+def test_section_moves_focus_between_form_and_list(window, qtbot, source):
+    def change(collapsed):
+        if source == 'mouse':
+            qtbot.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
+        else:
+            press_arrow(window, qtbot, Qt.Key.Key_Down if collapsed else Qt.Key.Key_Up)
+        qtbot.wait(20)
+
     edit = window.blocks[0].word
     edit.setText('draft')
     edit.setFocus()
-    press_arrow(window, qtbot, Qt.Key.Key_Down)
-    qtbot.wait(20)
+    change(True)
     assert window.form_collapsed and window.table.hasFocus()
     assert not window.collapse_button.hasFocus()
     window.search_box.setFocus()
-    press_arrow(window, qtbot, Qt.Key.Key_Up)
-    qtbot.wait(20)
-    assert not window.form_collapsed and window.search_box.hasFocus()
+    change(False)
+    assert not window.form_collapsed and edit.hasFocus()
     assert edit.text() == 'draft'
-    press_arrow(window, qtbot, Qt.Key.Key_Down)
-    assert window.search_box.hasFocus()
+    window.search_box.setFocus()
+    change(True)
+    assert window.table.hasFocus()
+
+
+@pytest.mark.parametrize('source', ['mouse', 'keyboard'])
+def test_expand_form_submits_inline_edit_before_moving_focus(window, repo, qtbot, source):
+    entry = repo.save(WordEntry('word', [Sense('n.', '词')],
+                               [RelatedWord('child', [Sense('n.', '子词')])]))
+    window.set_form_collapsed(True)
+    window.reveal(entry.id, True)
+    window.table.edit(window.model.index(0, 1))
+    editor = window.table.delegate.editor
+    editor.setText('')
+
+    def expand():
+        if source == 'mouse':
+            qtbot.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
+        else:
+            press_arrow(window, qtbot, Qt.Key.Key_Up)
+        qtbot.wait(20)
+
+    expand()
+    assert window.form_collapsed and window.collapse_button.isChecked()
+    assert window.table.delegate.editor is editor and editor.hasFocus()
+    assert repo.get(entry.id).text == 'word'
+    editor.setText('saved')
+    expand()
+    assert not window.form_collapsed and not window.collapse_button.isChecked()
+    assert window.table.delegate.editor is None and window.blocks[0].word.hasFocus()
+    assert repo.get(entry.id).text == 'saved'
 
 
 def test_alt_arrows_respect_invalid_inline_edit_suspension_and_repeat(window, repo, qtbot):

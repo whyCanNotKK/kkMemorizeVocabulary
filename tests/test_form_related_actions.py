@@ -148,14 +148,15 @@ def test_shortcut_labels_follow_context_and_remapping(window, qtbot):
     assert window.remove_related_button.text() == '删除关联词 · Alt+M'
 
 
-def test_blank_target_is_not_restored_after_collapsing_form(window, qtbot):
+def test_expanding_form_focuses_main_word_instead_of_old_blank_target(window, qtbot):
     populate(window, qtbot)
     before = list(window.blocks)
     focus_target(window, qtbot, 'form_blank')
     window.set_form_collapsed(True)
     window.set_form_collapsed(False)
     qtbot.wait(10)
-    assert window.focused_block() is None
+    assert window.focused_block() is before[0] and before[0].word.hasFocus()
     qtbot.mouseClick(window.add_related_button, Qt.MouseButton.LeftButton)
     qtbot.wait(10)
-    assert window.blocks[:-1] == before
+    assert window.blocks[0] is before[0] and window.blocks[2:] == before[1:]
+    assert window.blocks[1].word.hasFocus()

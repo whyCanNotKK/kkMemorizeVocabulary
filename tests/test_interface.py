@@ -196,7 +196,7 @@ def test_collapse_preserves_draft_focus_and_automatic_height(window, qtbot):
     qtbot.wait(30)
     assert not window.form_collapsed and window.editor_body.isVisible()
     assert abs(window.editor_panel.height() - expanded_height) <= 2
-    assert window.form_value() == draft and window.table.hasFocus()
+    assert window.form_value() == draft and window.blocks[0].word.hasFocus()
 
 
 def test_form_grows_with_senses_then_scrolls_at_half_window_and_shrinks(window, qtbot):
@@ -708,8 +708,10 @@ def test_editing_related_cell_does_not_change_main(window, repo, qtbot):
 def test_full_edit_adds_and_removes_aggregate_items(window, repo, qtbot):
     saved = seed(repo)
     window.list_action(saved.id, "edit")
+    qtbot.waitUntil(lambda: window.blocks[0].word.hasFocus())
     window.blocks[0].add_sense()
     row = window.blocks[0].rows[-1]
+    qtbot.waitUntil(row.pos.hasFocus)
     row.pos.set_pos("adj.")
     row.translation.setPlainText("创纪录的")
     window.add_related()
