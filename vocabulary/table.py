@@ -1314,7 +1314,7 @@ class WordTable(QTableView):
         finally:
             self.setAutoScroll(auto_scroll)
         if scroll:
-            self.scrollTo(index, QAbstractItemView.ScrollHint.EnsureVisible)
+            self.ensure_entry_visible(entry_id)
 
     def set_entry_revealed(self, entry_id, expanded):
         """The page owns reveal state; restore selection after its projection resets."""
@@ -1480,6 +1480,9 @@ class WordTable(QTableView):
                 else:
                     self.scrollToTop()
                     self.select_entry(rows[0].entry.id)
+            selected = self.currentIndex().data(Qt.ItemDataRole.UserRole)
+            if selected is not None and not selected.hidden:
+                self.ensure_entry_visible(selected.entry.id)
             return
         entries = [item.entry.id for item in rows if item.first]
         target = max(0, min(len(entries) - 1, entries.index(row.entry.id) + step))

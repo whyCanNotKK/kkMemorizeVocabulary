@@ -14,6 +14,8 @@ DEFAULT_SHORTCUTS = {
     "save": f"{_SHORTCUT_MODIFIER}+Return", "important": f"{_SHORTCUT_MODIFIER}+I",
     "toggle_visibility": f"{_SHORTCUT_MODIFIER}+S", "edit_selected": f"{_SHORTCUT_MODIFIER}+E",
     "focus_search": f"{_SHORTCUT_MODIFIER}+F",
+    "switch_focus_region": "Ctrl+Tab",
+    "toggle_study_timer": "Ctrl+P",
 }
 SHORTCUT_LABELS = {
     "add_related": "新增关联词", "remove_related": "删除关联词",
@@ -22,6 +24,8 @@ SHORTCUT_LABELS = {
     "toggle_visibility": "显示/隐藏 本页释义",
     "edit_selected": "编辑选定的单词",
     "focus_search": "搜索单词",
+    "switch_focus_region": "切换焦点区域",
+    "toggle_study_timer": "开始/暂停背单词",
 }
 
 

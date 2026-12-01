@@ -515,7 +515,7 @@ def test_bad_shortcuts_and_failed_write_keep_existing_binding(window, repo, monk
     assert window.shortcuts.values == old
 
 
-@pytest.mark.parametrize("key", ["Ctrl+A", "Alt+F4", "J", "Ctrl+Tab", "Ctrl+Space", "Ctrl+Left", "Ctrl+Right"])
+@pytest.mark.parametrize("key", ["Ctrl+A", "Alt+F4", "J", "Tab", "Shift+Tab", "Ctrl+Space", "Ctrl+Left", "Ctrl+Right"])
 def test_reserved_shortcuts_rejected(key):
     with pytest.raises(ValidationError):
         normalize_shortcut(key)

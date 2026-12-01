@@ -25,7 +25,7 @@ def native_combination(value):
         return native_modifiers, int(key)
     if Qt.Key.Key_F1 <= key <= Qt.Key.Key_F24:
         return native_modifiers, 0x70 + key - Qt.Key.Key_F1
-    native_key = {Qt.Key.Key_Return: 0x0D, Qt.Key.Key_Enter: 0x0D,
+    native_key = {Qt.Key.Key_Tab: 0x09, Qt.Key.Key_Return: 0x0D, Qt.Key.Key_Enter: 0x0D,
                   Qt.Key.Key_Backspace: 0x08, Qt.Key.Key_Delete: 0x2E,
                   Qt.Key.Key_Insert: 0x2D, Qt.Key.Key_Home: 0x24, Qt.Key.Key_End: 0x23,
                   Qt.Key.Key_PageUp: 0x21, Qt.Key.Key_PageDown: 0x22,

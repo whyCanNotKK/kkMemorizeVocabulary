@@ -47,6 +47,10 @@ def normalize_shortcut(value: str) -> str:
         raise ValidationError("请使用一个包含 Ctrl 或 Alt 的单段快捷键。")
     combination = sequence[0]
     key, modifiers = combination.key(), combination.keyboardModifiers()
+    if key == Qt.Key.Key_Backtab:
+        key = Qt.Key.Key_Tab
+        modifiers |= Qt.KeyboardModifier.ShiftModifier
+        sequence = QKeySequence(modifiers | key)
     if key == Qt.Key.Key_Enter:
         key = Qt.Key.Key_Return
         sequence = QKeySequence(modifiers | key)
@@ -57,7 +61,7 @@ def normalize_shortcut(value: str) -> str:
         raise ValidationError("快捷键必须包含 Command、Ctrl 或 Alt。" if sys.platform == "darwin"
                               else "快捷键必须包含 Ctrl 或 Alt。")
     if key in (Qt.Key.Key_unknown, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift,
-               Qt.Key.Key_Meta, Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_Escape, Qt.Key.Key_Space):
+               Qt.Key.Key_Meta, Qt.Key.Key_Escape, Qt.Key.Key_Space):
         raise ValidationError("这个按键用于固定导航，请选择其他组合。")
     normalized = sequence.toString(QKeySequence.SequenceFormat.PortableText)
     if normalized in RESERVED_DIGITS:
@@ -114,6 +118,9 @@ class ShortcutManager(QObject):
                     return False
                 sequence = QKeySequence(event.keyCombination()).toString(
                     QKeySequence.SequenceFormat.PortableText).replace("Enter", "Return")
+                if event.key() == Qt.Key.Key_Backtab:
+                    sequence = QKeySequence(event.modifiers() | Qt.KeyboardModifier.ShiftModifier | Qt.Key.Key_Tab).toString(
+                        QKeySequence.SequenceFormat.PortableText)
                 action = self.active_bindings.get(sequence)
                 if (action is not None and (popup is None or action in self.scoped)
                         and self.action_enabled(action, target)):

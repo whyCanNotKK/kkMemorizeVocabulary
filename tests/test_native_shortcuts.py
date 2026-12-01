@@ -324,7 +324,7 @@ def test_native_alt_arrows_share_navigation_and_section_actions(window, native, 
     chord(0x28)
     assert window.form_collapsed and window.table.hasFocus()
     chord(0x26)
-    assert not window.form_collapsed and window.table.hasFocus()
+    assert not window.form_collapsed and window.blocks[0].word.hasFocus()
     chord(0x25)
     assert window.filter_name == 'pending' and window.table.hasFocus()
 
@@ -364,3 +364,79 @@ def test_native_ctrl_paging_fires_once_and_rechecks_focus(window, repo, qtbot, n
     assert not bridge.dispatch_key(0x27, True)
     bridge.dispatch_key(0xA2, False)
     assert window._display_cache.page_number == 2 and editor.hasFocus()
+
+
+def test_native_region_switch_maps_tab_and_rechecks_scope(window, qtbot, native):
+    bridge, _ = native
+    window.blocks[0].phonetic.setFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x09, True)
+    assert bridge.dispatch_key(0x09, True)
+    assert bridge.dispatch_key(0x09, False)
+    bridge.dispatch_key(0xA2, False)
+    qtbot.wait(10)
+    assert window.table.hasFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x09, True)
+    bridge.dispatch_key(0x09, False)
+    bridge.dispatch_key(0xA2, False)
+    window.activate_filter('study17')
+    qtbot.wait(10)
+    assert window.study_page.table.hasFocus()
+
+
+def test_native_study_timer_chord_fires_once_and_rechecks_page(window, repo, qtbot, native, monkeypatch):
+    from datetime import date
+    from vocabulary.learning import StudyContext
+    repo.save(WordEntry('study', [Sense('n.', 'meaning')]))
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: StudyContext(date(2026, 12, 1), False)))
+    window.set_filter('study17')
+    window.study_page.table.setFocus()
+    bridge, _ = native
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(ord('P'), True)
+    assert bridge.dispatch_key(ord('P'), True)
+    bridge.dispatch_key(ord('P'), False)
+    bridge.dispatch_key(0xA2, False)
+    qtbot.wait(10)
+    assert window.study_page.timer.running
+    window.study_page.toggle_timer()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(ord('P'), True)
+    bridge.dispatch_key(ord('P'), False)
+    bridge.dispatch_key(0xA2, False)
+    window.set_filter('pending')
+    qtbot.wait(10)
+    assert not window.study_page.timer.running
+
+
+def test_native_save_only_saves_focused_form_and_rechecks_late_focus(window, repo, qtbot, native):
+    window.reset_form(WordEntry('draft', [Sense('n.', 'meaning')]))
+    field = window.blocks[0].word
+    bridge, _ = native
+    window.table.setFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert not bridge.dispatch_key(0x0D, True)
+    bridge.dispatch_key(0xA2, False)
+    field.setFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x0D, True)
+    bridge.dispatch_key(0x0D, False)
+    bridge.dispatch_key(0xA2, False)
+    window.table.setFocus()
+    qtbot.wait(10)
+    assert repo.list_entries() == [] and field.text() == 'draft'
+    field.setFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(0x0D, True)
+    bridge.dispatch_key(0x0D, False)
+    bridge.dispatch_key(0xA2, False)
+    qtbot.wait(10)
+    assert [entry.text for entry in repo.list_entries()] == ['draft']

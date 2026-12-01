@@ -643,5 +643,59 @@ def test_navigation_without_selection_uses_visible_main_word(review_list, window
             assert not table.selectionModel().hasSelection()
             qtbot.keyClick(table, key)
             assert_selected(table, expected)
-            assert table.verticalScrollBar().value() == position
+            if layout == 'hidden':
+                assert table.verticalScrollBar().value() == position
+            else:
+                group = [i for i, row in enumerate(table.model().rows) if row.entry.id == expected.id]
+                first = table.rowViewportPosition(group[0])
+                bottom = table.rowViewportPosition(group[-1]) + table.rowHeight(group[-1])
+                if layout == 'only_related_visible':
+                    assert first == 0 and bottom > table.viewport().height()
+                else:
+                    assert first >= 0 and bottom <= table.viewport().height()
             assert [row.hidden for row in table.model().rows] == hidden
+
+
+@pytest.mark.parametrize('review_list,layout', [
+    *(( (page, 40), 'bottom') for page in ('pending', 'all', 'learned', 'study17')),
+    (('all', 40), 'fits'), (('all', 40), 'top'), (('all', 40), 'oversized'),
+    (('all', 40), 'unselected'), (('all', 40), 'hidden'),
+], indirect=['review_list'])
+def test_keyboard_selection_fits_all_definitions_and_related_words(review_list, window, repo, qtbot, layout):
+    table, _ = review_list
+    entries = [row.entry for row in table.model().rows if row.first]
+    target_index = min(10, len(entries) - 2)
+    target = entries[target_index]
+    if layout == 'oversized':
+        target.related[0].senses[-1].translation = '\n'.join(['long meaning'] * 80)
+        repo.save(target)
+        window.refresh_after_inline()
+    if layout != 'hidden':
+        window.set_global_hidden(False)
+    table.select_entry(entries[target_index + (1 if layout == 'top' else -1)].id)
+    table.setFocus()
+    qtbot.wait(10)
+    rows = [i for i, row in enumerate(table.model().rows) if row.entry.id == target.id]
+    height = table.viewport().height()
+    offset = -15 if layout in ('top', 'unselected') else 30 if layout == 'fits' else height - 20
+    bar = table.verticalScrollBar()
+    bar.setValue(bar.value() + table.rowViewportPosition(rows[0]) - offset)
+    position = bar.value()
+    if layout == 'unselected':
+        table.setCurrentIndex(QModelIndex())
+        table.clearSelection()
+    qtbot.keyClick(table, Qt.Key.Key_Up if layout == 'top' else Qt.Key.Key_Down)
+    qtbot.wait(10)
+    assert_selected(table, target)
+    top = table.rowViewportPosition(rows[0])
+    bottom = table.rowViewportPosition(rows[-1]) + table.rowHeight(rows[-1])
+    if layout == 'oversized':
+        assert top == 0 and bottom > height
+    else:
+        assert top >= 0 and bottom <= height
+    if layout == 'fits':
+        assert bar.value() == position
+    if layout == 'bottom':
+        assert bottom == height  # Only scroll the amount needed to expose the group end.
+    if layout == 'hidden':
+        assert len(rows) == 1 and table.model().rows[rows[0]].hidden

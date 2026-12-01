@@ -97,7 +97,11 @@ def test_modified_arrows_and_inline_editor_keep_their_scope(window, qtbot, resul
                      Qt.KeyboardModifier.AltModifier, Qt.KeyboardModifier.MetaModifier):
         for key in (Qt.Key.Key_Down, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             qtbot.keyClick(search, key, modifier)
-            assert search.hasFocus()
+            if modifier == Qt.KeyboardModifier.AltModifier and key == Qt.Key.Key_Down:
+                assert window.form_collapsed and table.hasFocus()
+                search.setFocus()
+            else:
+                assert search.hasFocus()
     table.select_entry(results[0].id)
     table.setFocus()
     qtbot.keyClick(table, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)

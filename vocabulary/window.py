@@ -242,6 +242,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         }
         callbacks["toggle_visibility"] = self.set_global_hidden
         callbacks["focus_search"] = self.focus_search
+        callbacks['switch_focus_region'] = self.switch_focus_region
+        callbacks['toggle_study_timer'] = self.study_page.timer_button.click
         fixed = {"important": ("F1",)}
         for number, key in enumerate(self.filter_buttons, 1):
             action = f"tab_{key}"
@@ -257,6 +259,9 @@ class MainWindow(ListControllerMixin, QMainWindow):
             fixed[action] = (chord,)
             callbacks[action] = callback
         scoped = {"focus_search": self.can_focus_search}
+        scoped['switch_focus_region'] = self.can_switch_focus_region
+        scoped['toggle_study_timer'] = self.can_toggle_study_timer
+        scoped['save'] = self.can_save_from_focus
         for action, chord, step in (('page_previous', 'Ctrl+Left', -1), ('page_next', 'Ctrl+Right', 1)):
             fixed[action] = (chord,)
             callbacks[action] = lambda step=step: self.change_page_by(step)
@@ -454,6 +459,41 @@ class MainWindow(ListControllerMixin, QMainWindow):
         return (not self.current_table().dragging
                 and (popup is None or isinstance(popup.parentWidget(), (PosCombo, PosPicker))))
 
+    def can_use_region_shortcuts(self, focus):
+        table = self.current_table()
+        return (focus is not None and (focus is self or self.isAncestorOf(focus))
+                and self.isActiveWindow() and not QApplication.activeModalWidget()
+                and not QApplication.activePopupWidget() and not self.shortcuts.suspended
+                and not self._list_loading and not self.busy_overlay.active
+                and not self.form_drag.active and not table.dragging
+                and table.horizontalHeader()._resize_drag is None)
+
+    def can_switch_focus_region(self, focus):
+        return self.filter_name != 'study17' and self.can_use_region_shortcuts(focus)
+
+    def can_toggle_study_timer(self, focus):
+        button = self.study_page.timer_button
+        return (self.filter_name == 'study17' and self.can_use_region_shortcuts(focus)
+                and button.isVisible() and button.isEnabled())
+
+    def switch_focus_region(self):
+        focus = QApplication.focusWidget()
+        if not self.can_switch_focus_region(focus):
+            return
+        if self.can_use_form_shortcuts(focus) or focus is self:
+            self.input_focus.generation += 1
+            self.focus_list_result()
+            return
+        if not self.table.delegate.submit():
+            return
+        self.input_focus.generation += 1
+        inputs = [field for block in self.blocks for field in block.input_order()]
+        previous = getattr(self, '_region_form_input', None)
+        target = previous if previous in inputs else self.blocks[0].word
+        self.set_form_collapsed(False)
+        target.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.ensure_focus_visible(target)
+
     def focus_search(self):
         if self.search_box.isHidden():
             if not self.set_filter("all"):
@@ -543,6 +583,15 @@ class MainWindow(ListControllerMixin, QMainWindow):
         if self._closing:
             return
         self.update_related_actions()
+        self.update_save_button()
+
+    def update_save_button(self):
+        label = '保存修改' if self.edit_id else '保存'
+        full_text = f"{label}  {self.shortcuts.labels()['save']}"
+        self.save_button.setText(full_text)
+        self.save_button.setFixedSize(self.save_button.sizeHint())
+        if not (self.form_focus.active and self.can_use_form_shortcuts(QApplication.focusWidget())):
+            self.save_button.setText('保存')
 
     def form_value(self):
         if not self.blocks:
@@ -629,6 +678,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         target = next((block for block in self.blocks if new is block or
                        (new is not None and block.isAncestorOf(new))), None)
         self.active_block = target
+        if target is not None and new in target.input_order():
+            self._region_form_input = new
         keys = self.shortcuts.labels()
         self.update_related_actions()
         for block in self.blocks:
@@ -670,7 +721,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.table.important_shortcut = keys['important']
         self.update_visibility_button()
         self.update_related_actions()
-        self.save_button.setText(f"{'保存修改' if self.edit_id else '保存'}  {keys['save']}")
+        self.update_save_button()
         for block in self.blocks:
             block.set_shortcuts(keys)
         self.star_changed()
@@ -687,6 +738,17 @@ class MainWindow(ListControllerMixin, QMainWindow):
         return (self.filter_name != 'study17' and not self.form_collapsed
                 and self.editor_panel.isVisible() and focus is not None and focus is not self.editor_panel
                 and self.editor_panel.isAncestorOf(focus))
+
+    def can_save_from_focus(self, focus):
+        if self.can_use_form_shortcuts(focus):
+            return True
+        table = self.current_table()
+        if table.delegate.editor is None:
+            return False
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            focus = popup.parentWidget()
+        return focus in table.delegate.editor_widgets()
 
     def _can_change_form(self):
         if self.filter_name == 'study17':
