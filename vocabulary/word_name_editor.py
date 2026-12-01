@@ -18,6 +18,9 @@ class WordNameEditor(QLineEdit):
         self.phonetic.setAccessibleName("单词音标")
         self.phonetic.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         layout.addWidget(self.phonetic)
+        self.panel.setFocusProxy(self.phonetic)
+        self.panel.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.panel.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
         self.panel.hide()
         self.destroyed.connect(self.panel.deleteLater)
 

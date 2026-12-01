@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from functools import wraps
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlider, QApplication,
                               QAbstractSpinBox, QComboBox, QHeaderView, QLineEdit,
                               QPlainTextEdit, QPushButton, QScrollArea, QTextEdit, QWidget)
 
@@ -37,6 +37,8 @@ class FocusSnapshot:
 
 
 class InputFocusPolicy(QObject):
+    backgroundPressed = Signal()
+
     def __init__(self, window):
         super().__init__(window)
         self.window = window
@@ -235,6 +237,24 @@ class InputFocusPolicy(QObject):
         if not self.restoring and not self._preserve_depth and new is not self._activation_target:
             self._move_to_end(self._input(new))
 
+    def _background_hit(self, source, point):
+        # The form context handles its own passive clicks and drag controls.
+        panel = getattr(self.window, 'editor_panel', None)
+        if panel is not None and (source is panel or panel.isAncestorOf(source)):
+            return False
+        parent = source.parentWidget()
+        if self.role(parent) == 'list' and source is parent.viewport():
+            return not parent.indexAt(point).isValid()
+        widget = source
+        while widget is not self.window:
+            if isinstance(widget, (QAbstractButton, QAbstractItemView, QAbstractSlider,
+                                   QAbstractSpinBox, QComboBox, QLineEdit, QPlainTextEdit, QTextEdit)):
+                return False
+            if widget.focusPolicy() != Qt.FocusPolicy.NoFocus and not isinstance(widget, QScrollArea):
+                return False
+            widget = widget.parentWidget()
+        return True
+
     def eventFilter(self, source, event):
         if not alive(self.window) or getattr(self.window, '_closing', False):
             return False
@@ -255,6 +275,18 @@ class InputFocusPolicy(QObject):
         if main and kind == QEvent.Type.MouseButtonPress:
             origin, self._mouse_origin = self._mouse_origin, None
             self._action_origin = None
+            if (event.button() == Qt.MouseButton.LeftButton
+                    and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()
+                    and self._background_hit(source, event.position().toPoint())
+                    and (origin or self.capture()).inline_table is not None):
+                self.generation += 1
+                if origin is not None:
+                    # Undo Qt's implicit table focus before submitting. A failed
+                    # save must not be retried by the queued focus-out handler.
+                    origin.generation = self.generation
+                    self.restore(origin, deferred=False)
+                self.backgroundPressed.emit()
+                return True
             search = getattr(self.window, 'search_box', None)
             if search is not None and source is search._clear_button and event.button() == Qt.MouseButton.LeftButton:
                 snapshot = origin or self.capture()

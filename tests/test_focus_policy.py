@@ -53,13 +53,13 @@ def test_buttons_and_history_never_own_focus(window, qtbot):
     assert window.study_page.table.hasFocus()
 
 
-def test_collapse_and_expand_do_not_restore_old_input(window, qtbot):
+def test_collapse_focuses_list_and_expand_focuses_word(window, qtbot):
     window.blocks[0].word.setFocus()
     qtbot.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
     assert window.table.hasFocus()
     qtbot.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
     qtbot.wait(10)
-    assert window.table.hasFocus()
+    assert window.blocks[0].word.hasFocus()
 
 
 @pytest.mark.parametrize('cancel', [False, True])

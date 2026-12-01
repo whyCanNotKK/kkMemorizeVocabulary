@@ -11,6 +11,7 @@ from .widgets import RelatedIndicator, SenseDragHandle
 
 class FormFocusContext(QObject):
     changed = Signal()
+    backgroundPressed = Signal()
 
     def __init__(self, panel, window, right_blank_action=None):
         super().__init__(window)
@@ -82,7 +83,10 @@ class FormFocusContext(QObject):
                     and not self._interactive(hit, self.panel)
                     and self.right_blank_action(event.globalPosition().toPoint())):
                 return True
-            # Passive clicks retain the actual content focus and its form target.
+            # Notify the window for inline edits; form drafts retain their focus.
             if inside and not self._interactive(hit, self.panel):
+                if (event.button() == Qt.MouseButton.LeftButton
+                        and not app.activeModalWidget() and not app.activePopupWidget()):
+                    self.backgroundPressed.emit()
                 return True
         return False

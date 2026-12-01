@@ -93,6 +93,105 @@ def test_double_clicked_text_editor_starts_at_end(inline, qtbot, column):
     qtbot.waitUntil(lambda: caret_at_end(editor))
 
 
+@pytest.mark.parametrize('field', ['word', 'phonetic', 'translation'])
+@pytest.mark.parametrize('background', ['list', 'toolbar', 'section_title', 'section_blank'])
+def test_background_click_commits_inline_edit(inline, window, repo, qtbot, field, background):
+    table, entry = inline
+    window.blocks[0].word.setText('unfinished draft')
+    draft = window.form_value()
+    index = table.model().index(0, 3 if field == 'translation' else 1)
+    qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton,
+                     pos=table.visualRect(index).center())
+    editor = table.delegate.editor
+    if field == 'translation':
+        editor.setPlainText('changed definition')
+    elif field == 'phonetic':
+        editor.phonetic.setFocus()
+        editor.phonetic.setText('/changed/')
+    else:
+        editor.setText('changed')
+    title = window.history_panel.title if table.study_mode else window.form_title
+    panel = window.history_panel if table.study_mode else window.editor_panel
+    target, point = {
+        'list': (table.viewport(), table.viewport().rect().bottomRight() - QPoint(8, 8)),
+        'toolbar': (window.list_panel, QPoint(window.list_panel.width() // 2, 4)),
+        'section_title': (title, title.rect().center()),
+        'section_blank': (panel, QPoint(panel.width() - 2, 2)),
+    }[background]
+    assert target.isVisible()
+    if background == 'list':
+        assert not table.indexAt(point).isValid()
+    qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=point)
+    qtbot.waitUntil(lambda: table.delegate.editor is None, timeout=1000)
+    saved = repo.get(entry.id)
+    assert (saved.text, saved.phonetic, saved.senses[0].translation) == {
+        'word': ('changed', '', 'first\nlast'),
+        'phonetic': ('word', '/changed/', 'first\nlast'),
+        'translation': ('word', '', 'changed definition'),
+    }[field]
+    assert table.hasFocus()
+    assert window.form_value() == draft
+
+
+@pytest.mark.parametrize('failure', ['invalid', 'storage'])
+@pytest.mark.parametrize('background', ['list', 'form'])
+def test_background_commit_failure_keeps_input_and_allows_retry(
+        inline, window, repo, qtbot, monkeypatch, failure, background):
+    table, entry = inline
+    index = table.model().index(0, 1)
+    qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton,
+                     pos=table.visualRect(index).center())
+    editor = table.delegate.editor
+    editor.setText('' if failure == 'invalid' else 'changed')
+    editor.phonetic.setText('/changed/')
+    editor.phonetic.setFocus()
+    save = repo.save_links
+    attempts = []
+
+    def fail(*args):
+        attempts.append(True)
+        raise OSError('locked')
+
+    if failure == 'storage':
+        monkeypatch.setattr(repo, 'save_links', fail)
+    target = table.viewport() if background == 'list' else (
+        window.history_panel if table.study_mode else window.editor_panel)
+    point = target.rect().bottomRight() - QPoint(8, 8) if background == 'list' else QPoint(target.width() - 2, 2)
+    qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=point)
+    qtbot.wait(20)
+    assert table.delegate.editor is editor and editor.phonetic.hasFocus()
+    assert editor.text() == ('' if failure == 'invalid' else 'changed')
+    assert editor.phonetic.text() == '/changed/'
+    assert repo.get(entry.id) == entry
+    if failure == 'storage':
+        assert len(attempts) == 1
+    monkeypatch.setattr(repo, 'save_links', save)
+    editor.setText('changed')
+    qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=point)
+    qtbot.waitUntil(lambda: table.delegate.editor is None)
+    saved = repo.get(entry.id)
+    assert saved.text == 'changed' and saved.phonetic == '/changed/'
+    assert table.hasFocus()
+
+
+def test_word_phonetic_panel_clicks_keep_inline_edit_open(inline, repo, qtbot):
+    table, entry = inline
+    index = table.model().index(0, 1)
+    qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton,
+                     pos=table.visualRect(index).center())
+    editor = table.delegate.editor
+    editor.setText('changed')
+    qtbot.mouseClick(editor.phonetic, Qt.MouseButton.LeftButton)
+    editor.phonetic.setText('/changed/')
+    qtbot.mouseClick(editor.panel, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+    qtbot.wait(20)
+    assert table.delegate.editor is editor and editor.phonetic.hasFocus()
+    assert repo.get(entry.id) == entry
+    qtbot.mouseClick(editor, Qt.MouseButton.LeftButton)
+    qtbot.wait(20)
+    assert table.delegate.editor is editor and editor.hasFocus()
+
+
 @pytest.mark.parametrize("row", [0, 1])
 def test_double_clicked_pos_opens_popup_and_supports_shortcuts(inline, repo, qtbot, row):
     table, entry = inline

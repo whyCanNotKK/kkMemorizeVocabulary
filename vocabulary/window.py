@@ -57,6 +57,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.resize(1040, 820)
         self.setMinimumSize(860, 640)
         self.input_focus = InputFocusPolicy(self)
+        self.input_focus.backgroundPressed.connect(self.finish_inline_on_background)
         root = QWidget()
         root.setObjectName("workspace")
         self.setCentralWidget(root)
@@ -284,6 +285,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.form_drag.activeChanged.connect(self.form_drag_changed)
         self.form_focus = FormFocusContext(self.editor_panel, self, self.copy_form_blank)
         self.form_focus.changed.connect(self.related_context_changed)
+        self.form_focus.backgroundPressed.connect(self.finish_inline_on_background)
         self.reset_form()
         self.refresh()
         QApplication.instance().focusChanged.connect(self.focus_changed)
@@ -992,6 +994,12 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def before_inline(self):
         return True
+
+    def finish_inline_on_background(self):
+        table = self.current_table()
+        if (table.delegate.editor is not None and not isinstance(table.delegate.editor, PosPicker)
+                and table.delegate.submit()):
+            table.setFocus(Qt.FocusReason.MouseFocusReason)
 
     def inline_changed(self, editing):
         if not editing and not self._closing:
