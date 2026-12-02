@@ -134,7 +134,7 @@ class ListControllerMixin:
             self.set_list_loading(False)
             self.show_list_cache(cache, action)
             return
-        action['restore_focus'] = self.table.hasFocus()
+        action['restore_focus'] = self.table.hasFocus() or intent == 'saved_edit'
         self.set_list_loading(True)
         action['loading_focus_id'] = id(QApplication.focusWidget())
         requested = self.list_jobs.request(
@@ -250,7 +250,7 @@ class ListControllerMixin:
                          and self.input_focus.can_restore())
         if focus_current and action['kind'] == 'enter' and not cache.entries:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
-        elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'marked'}:
+        elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'marked', 'saved_edit'}:
             self.focus_list_result(first=top)
         # Ordinary search updates preserve the actual input/list focus.
         if action['kind'] == 'search':
@@ -688,7 +688,8 @@ class ListControllerMixin:
                 next_id = self.adjacent_entry_id(cache, entry.id)
                 anchor = (next_id, -1, 0, 1) if next_id != entry.id else None
             self.request_list(category, keyword, (cache.page_number or 1) if cache else 1, anchor,
-                              intent='saved', force=True, reveal_id=entry.id if is_new else None)
+                              intent='saved' if is_new else 'saved_edit', force=True,
+                              reveal_id=entry.id if is_new else None)
 
     def list_action(self, entry_id, action):
         if action == 'learned' and monotonic() < self._learned_blocked_until:

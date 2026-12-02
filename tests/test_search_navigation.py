@@ -18,6 +18,7 @@ def results(window, repo, qtbot, request):
 
 @pytest.mark.parametrize('key,modifier', [
     (Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier),
+    (Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier),
     (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
     (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
 ])

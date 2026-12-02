@@ -12,10 +12,11 @@ DEFAULT_SHORTCUTS = {
     "add_related": f"{_SHORTCUT_MODIFIER}+N", "remove_related": f"{_SHORTCUT_MODIFIER}+M",
     "add_sense": f"{_SHORTCUT_MODIFIER}+J", "remove_sense": f"{_SHORTCUT_MODIFIER}+K",
     "save": f"{_SHORTCUT_MODIFIER}+Return", "important": f"{_SHORTCUT_MODIFIER}+I",
-    "toggle_visibility": f"{_SHORTCUT_MODIFIER}+S", "edit_selected": f"{_SHORTCUT_MODIFIER}+E",
+    "toggle_visibility": f"{_SHORTCUT_MODIFIER}+O", "edit_selected": f"{_SHORTCUT_MODIFIER}+E",
     "focus_search": f"{_SHORTCUT_MODIFIER}+F",
     "switch_focus_region": "Ctrl+Tab",
     "toggle_study_timer": "Ctrl+P",
+    "navigate_up": "Ctrl+W", "navigate_down": "Ctrl+S",
 }
 SHORTCUT_LABELS = {
     "add_related": "新增关联词", "remove_related": "删除关联词",
@@ -26,6 +27,7 @@ SHORTCUT_LABELS = {
     "focus_search": "搜索单词",
     "switch_focus_region": "切换焦点区域",
     "toggle_study_timer": "开始/暂停背单词",
+    "navigate_up": "快捷换行 · ↑", "navigate_down": "快捷换行 · ↓",
 }
 
 

@@ -137,7 +137,7 @@ def test_edit_selected_submits_inline_edit_and_blocks_on_failure(window, repo, q
 
 
 def test_edit_shortcut_settings_remap_restore_and_persist(window, repo, qtbot, monkeypatch):
-    assert window.shortcuts.values['toggle_visibility'] == 'Ctrl+S'
+    assert window.shortcuts.values['toggle_visibility'] == 'Ctrl+O'
     assert window.shortcuts.values['edit_selected'] == 'Ctrl+E'
     dialog = SettingsDialog(window.shortcuts, window)
     qtbot.addWidget(dialog)
@@ -167,9 +167,9 @@ def test_edit_shortcut_settings_remap_restore_and_persist(window, repo, qtbot, m
 
 
 @pytest.mark.parametrize('visibility,occupied,expected', [
-    ('Ctrl+E', None, ('Ctrl+S', 'Ctrl+E')),
+    ('Ctrl+E', None, ('Ctrl+O', 'Ctrl+E')),
     ('Alt+E', None, ('Alt+E', 'Ctrl+E')),
-    ('Ctrl+E', 'Ctrl+S', ('Ctrl+E', 'Ctrl+Shift+E')),
+    ('Ctrl+E', 'Ctrl+O', ('Ctrl+E', 'Ctrl+Shift+E')),
     ('Alt+E', 'Ctrl+E', ('Alt+E', 'Ctrl+Shift+E')),
 ])
 def test_old_shortcuts_upgrade_without_overwriting_custom_bindings(repo, visibility, occupied, expected):

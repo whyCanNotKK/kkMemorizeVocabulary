@@ -263,6 +263,9 @@ class MainWindow(ListControllerMixin, QMainWindow):
         scoped['switch_focus_region'] = self.can_switch_focus_region
         scoped['toggle_study_timer'] = self.can_toggle_study_timer
         scoped['save'] = self.can_save_from_focus
+        for action, step in (('navigate_up', -1), ('navigate_down', 1)):
+            callbacks[action] = lambda step=step: self.navigate_vertical(step)
+            scoped[action] = lambda focus, step=step: self.can_navigate_vertical(focus, step)
         for action, chord, step in (('page_previous', 'Ctrl+Left', -1), ('page_next', 'Ctrl+Right', 1)):
             fixed[action] = (chord,)
             callbacks[action] = lambda step=step: self.change_page_by(step)
@@ -277,7 +280,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
             scoped[action] = self.can_copy_in_scope
         callbacks = {name: lambda callback=callback: self.run_keyboard_action(callback)
                      for name, callback in callbacks.items()}
-        self.shortcuts = ShortcutManager(repository, self, callbacks, fixed=fixed, scoped=scoped)
+        self.shortcuts = ShortcutManager(repository, self, callbacks, fixed=fixed, scoped=scoped,
+                                         repeatable=('navigate_up', 'navigate_down'))
         self.shortcuts.changed.connect(self.refresh_shortcut_labels)
         self.form_drag = FormReorderDrag(self.form_scroll, lambda: self.blocks, self._can_change_form)
         self.form_drag.relatedMoved.connect(self.move_form_related)
@@ -653,6 +657,41 @@ class MainWindow(ListControllerMixin, QMainWindow):
         for first, second in zip(chain, chain[1:]):
             QWidget.setTabOrder(first, second)
 
+    def form_input_columns(self):
+        return ([block.word for block in self.blocks],
+                [block.phonetic for block in self.blocks],
+                [row.pos for block in self.blocks for row in block.rows],
+                [row.translation for block in self.blocks for row in block.rows])
+
+    def can_navigate_vertical(self, focus, step):
+        if (QApplication.activeModalWidget() or QApplication.activePopupWidget()
+                or self.form_drag.active or self.busy_overlay.isVisible()):
+            return False
+        if focus is self.search_box:
+            return step == 1 and self.search_box.isVisible()
+        table = self.current_table()
+        if focus is table:
+            return table.can_navigate_entries()
+        return (self.can_use_form_shortcuts(focus)
+                and any(focus in column for column in self.form_input_columns()))
+
+    def navigate_vertical(self, step):
+        focus = QApplication.focusWidget()
+        if not self.can_navigate_vertical(focus, step):
+            return
+        if focus is self.search_box:
+            self.enter_search_results()
+        elif focus is self.current_table():
+            self.current_table().navigate_entries(step)
+        else:
+            for column in self.form_input_columns():
+                fields = [field for field in column if field.isVisible() and field.isEnabled()]
+                if focus in fields:
+                    position = fields.index(focus) + step
+                    if 0 <= position < len(fields):
+                        fields[position].setFocus(Qt.FocusReason.ShortcutFocusReason)
+                    break
+
     def focusNextPrevChild(self, next):
         focus = QApplication.focusWidget()
         if (self.editor_panel.isVisible() and not QApplication.activeModalWidget()
@@ -869,9 +908,15 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.duplicate_id = None
         self.toast.dismiss()
         self.reset_form()
+        if not is_new:
+            # Keep a stable focus target while the list refreshes asynchronously.
+            self.restore_input_focus(self)
         self.form_saved(saved, is_new, before=before, locations=locations,
                         related_changes=self.link_committed_changes(result)[1:])
-        self.blocks[0].word.setFocus()
+        if is_new:
+            self.blocks[0].word.setFocus()
+        elif not self._list_loading:
+            self.restore_list_focus()
         return True
 
     @preserve_focus

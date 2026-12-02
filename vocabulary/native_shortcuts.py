@@ -143,7 +143,7 @@ class WindowHotkeys(QObject):
         action = self.registrations.get(binding)
         if action is None or not self.manager.action_enabled(action, QApplication.focusWidget()):
             return False
-        if key not in self.pressed:
+        if key not in self.pressed or action in self.manager.repeatable:
             self.pressed.add(key)
             QTimer.singleShot(0, lambda: self._invoke(action, binding))
         return True

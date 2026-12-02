@@ -61,11 +61,20 @@ class Repository:
         self.max_learned_sort_order = maxima.get(1, 0)
         with self.connection:
             configured = self.shortcuts()
+            # Retire the old visibility default when adding configurable navigation.
+            if ('navigate_down' not in configured
+                    and configured.get('toggle_visibility') in ('Ctrl+S', 'Ctrl+Shift+S', 'Meta+Shift+S')):
+                used = set(configured.values())
+                value = next(candidate for candidate in shortcut_candidates(DEFAULT_SHORTCUTS['toggle_visibility'])
+                             if candidate not in used)
+                self.connection.execute("UPDATE settings SET value=? WHERE key=?", (value, 'toggle_visibility'))
+                configured['toggle_visibility'] = value
             # Upgrade the previous visibility default once, when adding the edit action.
             if ('edit_selected' not in configured and configured.get('toggle_visibility') == 'Ctrl+E'
-                    and 'Ctrl+S' not in configured.values()):
-                self.connection.execute("UPDATE settings SET value=? WHERE key=?", ('Ctrl+S', 'toggle_visibility'))
-                configured['toggle_visibility'] = 'Ctrl+S'
+                    and DEFAULT_SHORTCUTS['toggle_visibility'] not in configured.values()):
+                self.connection.execute("UPDATE settings SET value=? WHERE key=?",
+                                        (DEFAULT_SHORTCUTS['toggle_visibility'], 'toggle_visibility'))
+                configured['toggle_visibility'] = DEFAULT_SHORTCUTS['toggle_visibility']
             used = set(configured.values())
             for action, default in DEFAULT_SHORTCUTS.items():
                 if action in configured:

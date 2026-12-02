@@ -143,25 +143,28 @@ def test_unused_review_keys_preserve_list_state(review_list, qtbot, key):
         assert [row.hidden for row in table.model().rows] == hidden
 
 
-@pytest.mark.parametrize("down,up", [(Qt.Key.Key_Down, Qt.Key.Key_Up)])
-def test_navigation_skips_senses_and_related_words(review_list, qtbot, down, up):
+@pytest.mark.parametrize("down,up,modifier", [
+    (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier),
+    (Qt.Key.Key_S, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier),
+])
+def test_navigation_skips_senses_and_related_words(review_list, qtbot, down, up, modifier):
     table, entries = review_list
     for entry in entries[:2]:
         table.revealRequested.emit(entry.id, True)
     table.setCurrentIndex(index_for(table, entries[0], owner=0, sense=1))
     table.setFocus()
-    qtbot.keyClick(table, down)
+    qtbot.keyClick(table, down, modifier)
     assert_selected(table, entries[1])
-    qtbot.keyClick(table, down)
+    qtbot.keyClick(table, down, modifier)
     assert_selected(table, entries[2])
     assert table.currentIndex().data(Qt.ItemDataRole.UserRole).hidden
-    qtbot.keyClick(table, down)  # Stop at the last word.
+    qtbot.keyClick(table, down, modifier)  # Stop at the last word.
     assert_selected(table, entries[2])
-    qtbot.keyClick(table, up)
+    qtbot.keyClick(table, up, modifier)
     assert_selected(table, entries[1])
-    qtbot.keyClick(table, up)
+    qtbot.keyClick(table, up, modifier)
     assert_selected(table, entries[0])
-    qtbot.keyClick(table, up)  # Stop at the first word.
+    qtbot.keyClick(table, up, modifier)  # Stop at the first word.
     assert_selected(table, entries[0])
 
 
@@ -273,6 +276,8 @@ def test_modified_keys_leave_review_commands_alone(review_list, qtbot):
     for modifier in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier,
                      Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.MetaModifier):
         for key in (Qt.Key.Key_W, Qt.Key.Key_S, Qt.Key.Key_Space):
+            if modifier == Qt.KeyboardModifier.ControlModifier and key in (Qt.Key.Key_W, Qt.Key.Key_S):
+                continue  # Fixed vertical navigation has its own coverage above.
             with qtbot.assertNotEmitted(table.revealRequested):
                 qtbot.keyClick(table, key, modifier)
             assert table.currentIndex().data(Qt.ItemDataRole.UserRole).entry.id == entries[1].id

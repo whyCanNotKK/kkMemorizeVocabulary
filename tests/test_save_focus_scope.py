@@ -57,15 +57,28 @@ def test_save_label_hides_without_changing_button_size(window, repo, qtbot, edit
     assert window.save_button.text() == '保存' and window.save_button.size() == size
 
 
-def test_form_save_key_and_mouse_save_still_work(window, repo, qtbot):
-    draft(window)
+@pytest.mark.parametrize('editing', [False, True])
+def test_form_save_key_and_mouse_save_still_work(window, repo, qtbot, editing):
+    if editing:
+        entry = repo.save(WordEntry('original', [Sense('n.', 'meaning')]))
+        window.refresh()
+        window.list_action(entry.id, 'edit')
+        window.blocks[0].word.setText('draft')
+    else:
+        draft(window)
     qtbot.keyClick(window.blocks[0].word, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
     assert [entry.text for entry in repo.list_entries()] == ['draft']
+    qtbot.wait(10)
+    assert (window.table if editing else window.blocks[0].word).hasFocus()
+    if editing:
+        window.list_action(entry.id, 'edit')
     window.blocks[0].word.setText('second')
     window.blocks[0].rows[0].pos.set_pos('n.')
     window.table.setFocus()
     qtbot.mouseClick(window.save_button, Qt.MouseButton.LeftButton)
-    assert {entry.text for entry in repo.list_entries()} == {'draft', 'second'}
+    assert {entry.text for entry in repo.list_entries()} == ({'second'} if editing else {'draft', 'second'})
+    qtbot.wait(10)
+    assert (window.table if editing else window.blocks[0].word).hasFocus()
 
 
 def test_form_pos_popup_save_uses_form_scope(window, repo, qtbot):

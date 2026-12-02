@@ -215,15 +215,15 @@ def test_native_visibility_shortcut_fires_once_and_follows_remapping(window, qtb
     window.blocks[0].word.setFocus()
     bridge.refresh()
     bridge.dispatch_key(0xA2, True)
-    assert bridge.dispatch_key(ord("S"), True)
-    assert bridge.dispatch_key(ord("S"), True)
-    bridge.dispatch_key(ord("S"), False)
+    assert bridge.dispatch_key(ord("O"), True)
+    assert bridge.dispatch_key(ord("O"), True)
+    bridge.dispatch_key(ord("O"), False)
     bridge.dispatch_key(0xA2, False)
     qtbot.wait(20)
     assert not window.global_hidden
     window.shortcuts.update(dict(window.shortcuts.values, toggle_visibility="Alt+E"))
     bridge.dispatch_key(0xA2, True)
-    assert not bridge.dispatch_key(ord("S"), True)
+    assert not bridge.dispatch_key(ord("O"), True)
     bridge.dispatch_key(0xA2, False)
     bridge.dispatch_key(0xA4, True)
     assert bridge.dispatch_key(ord("E"), True)
@@ -231,6 +231,27 @@ def test_native_visibility_shortcut_fires_once_and_follows_remapping(window, qtb
     bridge.dispatch_key(0xA4, False)
     qtbot.wait(20)
     assert window.global_hidden
+
+
+def test_native_vertical_navigation_repeats_and_preserves_draft(window, qtbot, native):
+    window.reset_form(WordEntry('main', [Sense('n.', 'first'), Sense('v.', 'second')],
+                               [RelatedWord('child', [Sense('n.', 'third')])]))
+    qtbot.wait(10)
+    fields = [row.translation for block in window.blocks for row in block.rows]
+    fields[0].setFocus()
+    draft = window.form_value()
+    bridge, _ = native
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    assert bridge.dispatch_key(ord('S'), True)
+    assert bridge.dispatch_key(ord('S'), True)
+    qtbot.waitUntil(fields[-1].hasFocus)
+    bridge.dispatch_key(ord('S'), False)
+    assert bridge.dispatch_key(ord('W'), True)
+    qtbot.waitUntil(fields[1].hasFocus)
+    bridge.dispatch_key(ord('W'), False)
+    bridge.dispatch_key(0xA2, False)
+    assert window.form_value() == draft
 
 
 def test_native_edit_shortcut_loads_selected_word_once(window, repo, qtbot, native, monkeypatch):

@@ -85,12 +85,13 @@ class ShortcutManager(QObject):
 
     changed = Signal()
 
-    def __init__(self, repository, window, callbacks, fixed=None, scoped=None):
+    def __init__(self, repository, window, callbacks, fixed=None, scoped=None, repeatable=()):
         super().__init__(window)
         self.repository, self.window, self.callbacks = repository, window, callbacks
         self.fixed_bindings = {sequence: action for action, sequences in (fixed or {}).items()
                                for sequence in sequences}
         self.scoped = scoped or {}
+        self.repeatable = set(repeatable)
         self.bindings = []
         self.values = repository.shortcuts()
         repairs = repair_reserved_shortcuts(self.values)
@@ -125,7 +126,7 @@ class ShortcutManager(QObject):
                 if (action is not None and (popup is None or action in self.scoped)
                         and self.action_enabled(action, target)):
                     event.accept()
-                    if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                    if event.type() == QEvent.Type.KeyPress and (not event.isAutoRepeat() or action in self.repeatable):
                         self.callbacks[action]()
                     return True
         return False
