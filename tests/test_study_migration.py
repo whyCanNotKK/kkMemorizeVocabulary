@@ -11,7 +11,7 @@ from vocabulary.study_transfer import RECORD_FIELDS, parse_study_backup, seriali
 
 
 DAY = date(2026, 10, 30)
-COLUMNS = ['word_id', 'group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on']
+COLUMNS = ['word_id', 'group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on', 'create_day']
 
 
 def legacy_database(tmp_path, version, dates=('2026-10-28', '2026-10-30', '2026-10-29')):
@@ -60,10 +60,10 @@ def test_real_legacy_upgrade_preserves_progress_settings_and_drops_old_columns(t
     path, words, before = legacy_database(tmp_path, version, dates)
     repo = Repository(path)
     try:
-        assert repo.connection.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert repo.connection.execute('PRAGMA user_version').fetchone()[0] == 11
         assert [row['name'] for row in repo.connection.execute('PRAGMA table_info(memorize_vocabulary_17day)')] == COLUMNS
         rows = repo.connection.execute('SELECT * FROM memorize_vocabulary_17day ORDER BY word_id').fetchall()
-        assert [tuple(row) for row in rows] == [
+        assert [tuple(row)[:-1] for row in rows] == [
             (old[0], old[1], 0 if old[9] else old[4], old[6], old[7], old[8]) for old in before]
         assert repo.list_entries() == words
         assert repo.shortcuts()['save'] == 'Alt+S'
@@ -86,7 +86,7 @@ def test_real_legacy_upgrade_preserves_progress_settings_and_drops_old_columns(t
     reopened = Repository(path)
     try:
         assert reopened.study_backup() == snapshot
-        assert reopened.connection.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert reopened.connection.execute('PRAGMA user_version').fetchone()[0] == 11
     finally:
         reopened.close()
 

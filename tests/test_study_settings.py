@@ -141,7 +141,7 @@ def test_defaults_and_preferences_survive_restart_without_changing_other_setting
         assert reopened.shortcuts()['save'] == 'Alt+S'
         assert reopened.study_hide_word_while_spelling()
         assert reopened.study_backup().group_counter == 0
-        assert reopened.connection.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert reopened.connection.execute('PRAGMA user_version').fetchone()[0] == 11
     finally:
         reopened.close()
 
@@ -184,6 +184,7 @@ def test_changes_only_apply_to_future_batches_and_preserve_old_groups(repo):
     seed(repo, 50)
     repo.write_study_draw_settings(StudyDrawSettings(4, 2))
     repo.prepare_study(AM)
+    repo.complete_study(repo.study_tasks(AM)[0].entry.id, StudyContext(AM.day, True))
     before = repo.study_backup()
     repo.write_study_draw_settings(StudyDrawSettings(12, 2))
     tomorrow = StudyContext(AM.day + timedelta(days=1), False)

@@ -37,7 +37,7 @@ def test_each_start_version_runs_only_remaining_steps_and_commits_each(start, mo
         assert not connection.in_transaction
         assert connection.execute('PRAGMA user_version').fetchone()[0] == migration.SCHEMA_VERSION
         assert [row[1] for row in connection.execute('PRAGMA table_info(memorize_vocabulary_17day)')] == [
-            'word_id', 'group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on']
+            'word_id', 'group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on', 'create_day']
         assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         connection.close()

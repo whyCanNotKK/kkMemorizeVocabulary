@@ -11,8 +11,8 @@ from .transfer import parse_entries, serialize_entries, write_text_atomically
 
 
 FORMAT = 'kkMemorizeVocabulary.study17'
-VERSION = 8
-RECORD_FIELDS = ('group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on')
+VERSION = 9
+RECORD_FIELDS = ('group_number', 'stage', 'morning_done', 'afternoon_done', 'last_completed_on', 'create_day')
 
 
 @dataclass
@@ -109,6 +109,7 @@ def parse_study_backup(content: str) -> StudyBackup:
         raise ValidationError('学习记录必须与主词一一对应，并以去首尾空格、忽略大小写的单词为键。')
     for name, record in records.items():
         _fields(record, RECORD_FIELDS, name)
+        _day(record['create_day'], f'{name} 首次学习日期')
         _integer(record['group_number'], 1, 9223372036854775807, f'{name} 组号')
         if type(record['stage']) is not int or record['stage'] not in (0, *STAGES):
             raise ValidationError(f'{name}：学习阶段必须是0、1、2、4、7或15。')

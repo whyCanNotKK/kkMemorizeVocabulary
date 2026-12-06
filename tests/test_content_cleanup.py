@@ -55,10 +55,10 @@ def seed(repo):
     with repo.connection:
         repo.connection.execute('DELETE FROM memorize_vocabulary_17day')
         repo.connection.execute('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number,stage) VALUES (?,1,1)''', (entries[0].id,))
+            (word_id,group_number,stage,create_day) VALUES (?,1,1,'2026-11-04')''', (entries[0].id,))
         repo.connection.execute('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number,stage,last_completed_on)
-            VALUES (?,2,0,'2026-11-04')''', (entries[1].id,))
+            (word_id,group_number,stage,last_completed_on,create_day)
+            VALUES (?,2,0,'2026-11-04','2026-10-20')''', (entries[1].id,))
     repo.start_study_task(AM)
     return entries
 

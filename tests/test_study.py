@@ -130,6 +130,7 @@ def test_missed_afternoon_and_overdue_intervals(repo):
 def test_old_first_groups_monotonic_and_master_status_independent(repo):
     old = add(repo)[0]
     repo.prepare_study(AM)
+    repo.complete_study(old.id, PM)  # a started batch remains despite its ordinary learned flag
     repo.set_flag(old.id, 'learned', True)
     add(repo, 12, prefix="new")
     tomorrow = StudyContext(DAY + timedelta(days=1), False)
@@ -206,11 +207,11 @@ def test_v2_migration_and_newer_version_rejected(tmp_path):
     repo.close()
     repo = Repository(path)
     try:
-        assert repo.connection.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert repo.connection.execute('PRAGMA user_version').fetchone()[0] == 11
         assert repo.get(entry.id) == entry
         assert repo.shortcuts()['save'] == 'Alt+S'
         assert len(repo.prepare_study(AM)) == 1
-        repo.connection.execute('PRAGMA user_version=11')
+        repo.connection.execute('PRAGMA user_version=12')
     finally:
         repo.close()
     with pytest.raises(RuntimeError):
@@ -221,9 +222,9 @@ def test_last_draw_overwrites_one_row_each_day(repo):
     add(repo, 45)
     repo.prepare_study(AM)
     tomorrow = StudyContext(DAY + timedelta(days=1), False)
-    assert len(repo.prepare_study(tomorrow)) == 45
+    assert len(repo.prepare_study(tomorrow)) == 30
     add(repo, prefix='later')
-    assert len(repo.prepare_study(tomorrow)) == 45
+    assert len(repo.prepare_study(tomorrow)) == 30
     assert repo.study_backup().study_last_add_new_vocabulary == tomorrow.day.isoformat()
     assert repo.connection.execute(
         "SELECT key FROM settings WHERE key GLOB 'study17.generated.*'").fetchall() == []

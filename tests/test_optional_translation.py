@@ -90,9 +90,12 @@ def test_v8_upgrade_preserves_ids_data_and_rolls_back_failed_rebuild(tmp_path, m
     raw.close()
     upgraded = Repository(path)
     try:
-        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert upgraded.connection.execute('PRAGMA user_version').fetchone()[0] == 11
         for table in tables[:-1]:
-            assert [tuple(row) for row in upgraded.connection.execute(f'SELECT * FROM {table}')] == before[table]
+            rows = [tuple(row) for row in upgraded.connection.execute(f'SELECT * FROM {table}')]
+            if table == 'memorize_vocabulary_17day':
+                rows = [row[:-1] for row in rows]
+            assert rows == before[table]
         assert upgraded.connection.execute('PRAGMA foreign_key_check').fetchall() == []
         with upgraded.connection:
             upgraded.connection.execute("INSERT INTO senses(word_id,pos,position) VALUES (7,'adv.',1)")

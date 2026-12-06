@@ -131,9 +131,16 @@ class StudyPage(QWidget):
             self.error.emit(str(error))
             return False
         self._content_revision = getattr(self.repository, 'content_revision', 0)
+        old_groups = {task.entry.id: task.group_number for task in self.tasks}
+        renewed = {task.entry.id for task in tasks
+                   if task.entry.id in old_groups and old_groups[task.entry.id] != task.group_number}
+        self.revealed.difference_update(renewed)
+        self._known_ids.difference_update(renewed)
         self._spelling_settings = spelling_settings
         self._spelling_settings_revision = getattr(self.repository, 'spelling_settings_revision', 0)
         needed = {task.entry.id for task in tasks + completed}
+        self.revealed.intersection_update(needed)
+        self._known_ids.intersection_update(needed)
         self._entry_cache = {key: value for key, value in self._entry_cache.items() if key in needed}
         self.context, self.tasks = context, tasks
         self._last_study_end = last_study_end

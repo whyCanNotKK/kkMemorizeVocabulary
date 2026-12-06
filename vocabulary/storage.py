@@ -660,6 +660,8 @@ class Repository:
     def prepare_study(self, context: StudyContext, entries_by_id=None) -> list[StudyTask]:
         with self.connection:
             self.connection.execute('BEGIN IMMEDIATE')
+            if not context.afternoon:
+                self._recycle_study_batches(context, include_today=not self.study_new_words_enabled())
             self._draw_study(context)
         return self.study_tasks(context, entries_by_id)
 
@@ -668,6 +670,46 @@ class Repository:
 
     def has_new_study_words(self) -> bool:
         return self.connection.execute('SELECT 1 ' + self._NEW_STUDY_WORDS + ' LIMIT 1').fetchone() is not None
+
+    def _unstarted_study_days(self, context, *, include_today):
+        comparison = '<=' if include_today else '<'
+        return [row[0] for row in self.connection.execute(f'''SELECT create_day
+            FROM memorize_vocabulary_17day WHERE create_day {comparison} ? GROUP BY create_day
+            HAVING MAX(stage<>1 OR morning_done<>0 OR afternoon_done<>0)=0''',
+            (context.day.isoformat(),))]
+
+    def _has_available_study_words(self, context):
+        if self.has_new_study_words():
+            return True
+        days = self._unstarted_study_days(context, include_today=True)
+        if not days:
+            return False
+        return self.connection.execute(f'''SELECT 1 FROM words w
+            JOIN memorize_vocabulary_17day s ON s.word_id=w.id
+            WHERE w.learned=0 AND s.create_day IN ({','.join('?' for _ in days)}) LIMIT 1''', days).fetchone() is not None
+
+    def _sync_study_new_totals(self, context):
+        self.connection.execute('''UPDATE study_task_history SET new_total=new_done+(
+            SELECT COUNT(*) FROM memorize_vocabulary_17day WHERE stage=1 AND
+            CASE WHEN study_task_history.afternoon=1 THEN afternoon_done ELSE morning_done END=0)
+            WHERE task_date=?''', (context.day.isoformat(),))
+
+    def _recycle_study_batches(self, context, *, include_today):
+        """Caller owns the transaction. A date is protected by any completed mark."""
+        days = self._unstarted_study_days(context, include_today=include_today)
+        if not days:
+            return
+        self.connection.execute(f'''DELETE FROM memorize_vocabulary_17day
+            WHERE create_day IN ({','.join('?' for _ in days)})''', days)
+        if context.day.isoformat() in days:
+            self.connection.execute("""DELETE FROM settings
+                WHERE key='study_last_add_new_vocabulary' AND value=?""", (context.day.isoformat(),))
+            # Existing progress requires a last-draw date in study backups. A
+            # retained date releases today's lock without invalidating exports.
+            self.connection.execute("""INSERT OR IGNORE INTO settings(key,value)
+                SELECT 'study_last_add_new_vocabulary',MAX(create_day) FROM memorize_vocabulary_17day
+                HAVING MAX(create_day) IS NOT NULL""")
+        self._sync_study_new_totals(context)
 
     def study_new_words_enabled(self) -> bool:
         row = self.connection.execute(
@@ -712,7 +754,7 @@ class Repository:
         """Run once at application startup, never when opening worker connections."""
         with self.connection:
             self.connection.execute('BEGIN IMMEDIATE')
-            enabled = self.study_new_words_enabled() and self.has_new_study_words()
+            enabled = self.study_new_words_enabled() and self._has_available_study_words(StudyContext.now())
             self._write_study_new_words_enabled(enabled)
 
     def _write_study_new_words_enabled(self, enabled):
@@ -723,10 +765,14 @@ class Repository:
         with self.connection:
             self.connection.execute('BEGIN IMMEDIATE')
             previous = self.study_new_words_enabled()
-            if enabled and not previous and not self.has_new_study_words():
+            if enabled and not previous and not self._has_available_study_words(context):
                 raise ValidationError('当前待记单词列表中的词均已背过')
             self._write_study_new_words_enabled(enabled)
-            if enabled and not previous:
+            if not enabled:
+                self._recycle_study_batches(context, include_today=True)
+            elif not previous:
+                if not context.afternoon:
+                    self._recycle_study_batches(context, include_today=False)
                 self._draw_study(context)
 
     def _draw_study(self, context):
@@ -735,7 +781,9 @@ class Repository:
             return
         key = 'study_last_add_new_vocabulary'
         generated = self.connection.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-        if generated is not None and generated[0] == context.day.isoformat():
+        if ((generated is not None and generated[0] == context.day.isoformat()) or
+                self.connection.execute('SELECT 1 FROM memorize_vocabulary_17day WHERE create_day=? LIMIT 1',
+                                        (context.day.isoformat(),)).fetchone() is not None):
             return
         settings = self.study_draw_settings()
         candidates = self.connection.execute('SELECT id,important ' + self._NEW_STUDY_WORDS).fetchall()
@@ -750,16 +798,17 @@ class Repository:
         counter = self.connection.execute("SELECT value FROM settings WHERE key='study17.group_counter'").fetchone()
         maximum = int(counter[0]) if counter else 0
         self.connection.executemany('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number) VALUES (?,?)''',
-            [(word_id, maximum + i // settings.words_per_group + 1) for i, word_id in enumerate(ids)])
+            (word_id,group_number,create_day) VALUES (?,?,?)''',
+            [(word_id, maximum + i // settings.words_per_group + 1, context.day.isoformat())
+             for i, word_id in enumerate(ids)])
         self.connection.execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',
                                 ('study17.group_counter', str(maximum + (
                                     len(ids) + settings.words_per_group - 1) // settings.words_per_group)))
         self.connection.execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)', (key, context.day.isoformat()))
         # A user may enable new words after starting or finishing today's review.
+        self._sync_study_new_totals(context)
         self.connection.execute('''UPDATE study_task_history
-            SET new_total=new_total+?,status=0,ended_at=NULL WHERE task_date=?''',
-            (len(ids), context.day.isoformat()))
+            SET status=0,ended_at=NULL WHERE task_date=?''', (context.day.isoformat(),))
 
     @staticmethod
     def _study_due_clause():
@@ -892,8 +941,8 @@ class Repository:
                 values.append((word[0], *(record[field] for field in RECORD_FIELDS)))
             self.connection.execute('DELETE FROM memorize_vocabulary_17day')
             self.connection.executemany('''INSERT INTO memorize_vocabulary_17day
-                (word_id,group_number,stage,morning_done,afternoon_done,last_completed_on)
-                VALUES (?,?,?,?,?,?)''', values)
+                (word_id,group_number,stage,morning_done,afternoon_done,last_completed_on,create_day)
+                VALUES (?,?,?,?,?,?,?)''', values)
             self.connection.execute('DELETE FROM study_task_history')
             for record in backup.task_history:
                 self.connection.execute('''INSERT INTO study_task_history

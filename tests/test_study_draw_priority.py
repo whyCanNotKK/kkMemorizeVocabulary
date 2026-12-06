@@ -70,7 +70,7 @@ def test_priority_does_not_reenroll_participants_or_learned_words(repo):
                 for text, learned in [('learned', True), ('finished', False), ('ongoing', False)]]
     with repo.connection:
         repo.connection.executemany('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number,stage,last_completed_on) VALUES (?,1,?,?)''',
+            (word_id,group_number,stage,last_completed_on,create_day) VALUES (?,1,?,?,'2026-10-01')''',
             [(excluded[1].id, 0, AM.day.isoformat()), (excluded[2].id, 15, AM.day.isoformat())])
     important = add_words(repo, 35, True)
     normal = add_words(repo, 70, False)

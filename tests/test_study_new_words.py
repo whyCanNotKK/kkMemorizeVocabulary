@@ -22,6 +22,8 @@ def test_empty_draw_does_not_consume_date_and_can_retry(repo):
     yesterday = AM.day - timedelta(days=1)
     first = add(repo, 'first')
     repo.prepare_study(StudyContext(yesterday, False))
+    repo.complete_study(first.id, StudyContext(yesterday, False))
+    repo.complete_study(first.id, StudyContext(yesterday, True))
     before = repo.study_backup()
     repo.prepare_study(AM)
     assert repo.study_backup() == before
@@ -50,6 +52,11 @@ def test_startup_disables_without_candidates_and_preserves_manual_choice(repo):
             assert worker.study_new_words_enabled()
         finally:
             worker.close()
+        reopened.initialize_study_new_words()
+        assert reopened.study_new_words_enabled()  # untouched words remain recyclable
+        word_id = reopened.study_tasks(AM)[0].entry.id
+        reopened.complete_study(word_id, AM)
+        reopened.complete_study(word_id, PM)
         reopened.initialize_study_new_words()
         assert not reopened.study_new_words_enabled()
     finally:
@@ -98,6 +105,7 @@ def test_enable_respects_afternoon_and_existing_daily_batch(repo):
     assert not repo.has_study_progress()
     assert repo.study_backup().study_last_add_new_vocabulary is None
     repo.prepare_study(AM)
+    repo.complete_study(repo.study_tasks(AM)[0].entry.id, AM)
     before = repo.study_backup()
     add(repo, 'later')
     repo.set_study_new_words_enabled(False, AM)
@@ -180,7 +188,7 @@ def test_user_flow_enable_from_settings_refreshes_page_and_toast(window, repo, q
     assert window.study_page.new_count.accessibleName() == '新词：剩余1/1'
     qtbot.mouseClick(again.new_words_toggle, Qt.MouseButton.LeftButton)
     assert not repo.study_new_words_enabled()
-    assert len(window.study_page.tasks) == 1  # existing tasks remain
+    assert not window.study_page.tasks  # untouched today's batch is withdrawn
 
 
 def test_settings_save_failure_restores_toggle(window, repo, qtbot):

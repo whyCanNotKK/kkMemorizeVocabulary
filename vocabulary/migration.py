@@ -14,6 +14,7 @@ MIGRATIONS = (
     '008_phonetic.sql',
     '009_optional_translation.sql',
     '010_else_pos.sql',
+    '011_study_create_day.sql',
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

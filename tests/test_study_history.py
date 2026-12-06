@@ -167,7 +167,7 @@ def test_participant_count_includes_finished_future_and_learned_words_but_not_re
                for i in range(4)]
     with repo.connection:
         repo.connection.executemany('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number,stage,last_completed_on) VALUES (?,?,?,?)''', [
+            (word_id,group_number,stage,last_completed_on,create_day) VALUES (?,?,?,?,'2026-10-01')''', [
                 (entries[0].id, 1, 1, None), (entries[1].id, 1, 15, DAY.isoformat()),
                 (entries[2].id, 2, 0, DAY.isoformat())])
     assert repo.study_participant_count() == 3
@@ -194,7 +194,7 @@ def test_history_header_count_stays_visible_with_matching_counter_style(window, 
     assert panel.total_count.accessibleName() == '合计 0 个单词，彻底完成 0 个单词'
     with repo.connection:
         repo.connection.execute('''INSERT INTO memorize_vocabulary_17day
-            (word_id,group_number,stage,last_completed_on) VALUES (?,1,0,?)''', (entry.id, DAY.isoformat()))
+            (word_id,group_number,stage,last_completed_on,create_day) VALUES (?,1,0,?,'2026-10-01')''', (entry.id, DAY.isoformat()))
     panel.refresh()
     qtbot.wait(20)
     assert panel.total_count.accessibleName() == '合计 1 个单词，彻底完成 1 个单词'

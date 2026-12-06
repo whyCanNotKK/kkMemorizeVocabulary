@@ -1202,7 +1202,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         # Save the live clock before a draw can reopen a completed task or change its totals.
         self.study_page.timer.checkpoint()
         self.repository.set_study_new_words_enabled(enabled, context)
-        if enabled and self.study_page.context is not None:
+        if self.study_page.context is not None:
             self.study_page.load(context)
         self.history_panel.refresh()
 
