@@ -460,8 +460,9 @@ def test_study_button_tooltip_reflects_visibility(review_list, monkeypatch):
     table.revealRequested.emit(entries[0].id, True)
     QApplication.sendEvent(table.viewport(), event)
     document.setHtml(tips[-1])
-    assert document.toPlainText() == "记下 · \ufffc · [单词拼写]\n跳过 · \ufffc · \ufffc"
-    assert all(f'alt="{name}"' in tips[-1] for name in ('鼠标左键', '鼠标右键', '回车'))
+    assert document.toPlainText() == "记下 · [单词拼写]\n跳过 · \ufffc · \ufffc"
+    assert 'alt="鼠标左键"' not in tips[-1]
+    assert all(f'alt="{name}"' in tips[-1] for name in ('鼠标右键', '回车'))
 
 
 def test_ctrl_arrows_scroll_without_changing_current_cell_or_group(review_list, window, repo, qtbot):
