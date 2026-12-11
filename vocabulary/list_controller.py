@@ -250,7 +250,7 @@ class ListControllerMixin:
                          and self.input_focus.can_restore())
         if focus_current and action['kind'] == 'enter' and not cache.entries:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
-        elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'marked', 'saved_edit'}:
+        elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'locate_edit', 'marked', 'saved_edit'}:
             self.focus_list_result(first=top)
         # Ordinary search updates preserve the actual input/list focus.
         if action['kind'] == 'search':
@@ -261,6 +261,9 @@ class ListControllerMixin:
             self.restore_loading_focus(action)
         self.update_visibility_button()
         self.save_list_view()
+        if (focus_current and action['kind'] == 'locate_edit' and anchor
+                and anchor[0] in cache.ids):
+            self.list_action(anchor[0], 'edit')
         if self._pending_edit_target is not None:
             target, self._pending_edit_target = self._pending_edit_target, None
             if target[0] in cache.ids:

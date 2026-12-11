@@ -419,6 +419,7 @@ class SettingsDialog(QDialog):
         self.cleanup_input = CleanupInput()
         self.cleanup_button = button('确认')
         self.cleanup_button.setAutoDefault(False)
+        self.cleanup_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cleanup_button.setEnabled(False)
         self.cleanup_input.textChanged.connect(
             lambda text: self.cleanup_button.setEnabled(text in CLEANUP_COMMANDS))

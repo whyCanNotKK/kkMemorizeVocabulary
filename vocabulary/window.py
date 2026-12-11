@@ -640,7 +640,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.table.request_selected_action('important')
 
     def run_form_action(self, action):
-        if self.filter_name != 'study17' or action == self.save_current:
+        if self.filter_name != 'study17' or action in (self.save_current, self.edit_selected):
             return action()
 
     def run_keyboard_action(self, callback):
@@ -1141,12 +1141,27 @@ class MainWindow(ListControllerMixin, QMainWindow):
         return True
 
     def edit_selected(self):
-        if self.filter_name == 'study17':
-            return
-        index = self.table.currentIndex()
+        table = self.current_table()
+        index = table.currentIndex()
         row = index.data(Qt.ItemDataRole.UserRole)
-        if row is not None and self.table.selectionModel().isSelected(index):
-            self.list_action(row.entry.id, 'edit')
+        if row is None or not table.selectionModel().isSelected(index):
+            return
+        entry_id = row.entry.id
+        if self.filter_name != 'study17':
+            self.list_action(entry_id, 'edit')
+            return
+        if self._list_loading or not table.delegate.submit():
+            return
+        self.refresh_after_inline(requery=False)
+        if table.delegate.target_after_removal((entry_id, -1, 0, 1)) is None:
+            return
+        self._search_timer.stop()
+        self.cancel_list_intents()
+        self.search_box.blockSignals(True)
+        self.search_box.clear()
+        self.search_box.blockSignals(False)
+        self._applied_search = ''
+        self.request_list('all', '', 1, (entry_id, -1, 0, 1), intent='locate_edit')
 
     def confirm_word_removal(self, entry_id):
         snapshot = self.input_focus.capture_action()

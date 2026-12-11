@@ -5,6 +5,8 @@ from PySide6.QtCore import QModelIndex, QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
 from vocabulary.domain import DEFAULT_SHORTCUTS, RelatedWord, Sense, ValidationError, WordEntry
+from vocabulary.list_jobs import ListJobs
+from vocabulary.list_query import PageReader
 from vocabulary.shortcuts import SettingsDialog
 from vocabulary.storage import Repository
 from vocabulary.unsaved_input_dialog import UnsavedInputDialog
@@ -93,19 +95,19 @@ def test_edit_selected_uses_existing_unsaved_input_dialog(window, repo, qtbot, c
         assert window.form_value() == draft
 
 
-@pytest.mark.parametrize('selection', ['none', 'cleared', 'study17'])
-def test_edit_selected_does_nothing_without_selection_or_on_study_page(window, repo, qtbot, monkeypatch, selection):
+@pytest.mark.parametrize('selection', ['none', 'cleared'])
+@pytest.mark.parametrize('page', ['pending', 'study17'])
+def test_edit_selected_does_nothing_without_selection_or_on_study_page(window, repo, qtbot, monkeypatch, selection, page):
     entry = repo.save(WordEntry('selected', [Sense('n.', '词')]))
     window.refresh()
     select_word(window, entry.id)
+    window.set_filter(page)
+    table = window.current_table()
+    table.select_entry(entry.id)
     if selection == 'none':
-        window.table.setCurrentIndex(QModelIndex())
+        table.setCurrentIndex(QModelIndex())
     elif selection == 'cleared':
-        window.table.clearSelection()
-    else:
-        window.set_filter('study17')
-        if window.study_page.table.model().rowCount():
-            window.study_page.table.setCurrentIndex(window.study_page.table.model().index(0, 1))
+        table.clearSelection()
     window.blocks[0].word.setText('keep draft')
     draft = window.form_value()
     monkeypatch.setattr(window, 'list_action', lambda *args: pytest.fail('No editable selected word'))
@@ -113,8 +115,96 @@ def test_edit_selected_does_nothing_without_selection_or_on_study_page(window, r
     table.setFocus()
     edit_key(qtbot, table)
     assert window.edit_id is None and window.form_value() == draft
-    if selection == 'study17':
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_study_edit_waits_for_async_location_and_preserves_same_word_draft(window, repo, qtbot, fails):
+    entry = repo.save(WordEntry('word', [Sense('n.', '词')]))
+    window.reset_form(entry)
+    window.blocks[0].word.setText('keep draft')
+    draft = window.form_value()
+    window.set_form_collapsed(True)
+    window.set_filter('study17')
+    table = window.current_table()
+    table.select_entry(entry.id)
+
+    class Reader(PageReader):
+        def query_page(self, *args, **kwargs):
+            if fails:
+                raise RuntimeError('读取失败')
+            return super().query_page(*args, **kwargs)
+
+    window.list_jobs.shutdown()
+    window.list_jobs = ListJobs(repo.path, window, reader_factory=Reader)
+    window.list_jobs.success.connect(window.list_loaded)
+    window.list_jobs.failure.connect(window.list_failed)
+    table.setFocus()
+    edit_key(qtbot, table)
+    assert window.filter_name == 'study17' and window.form_collapsed
+    qtbot.waitUntil(lambda: not window._list_loading)
+    assert window.form_value() == draft
+    if fails:
+        assert window.filter_name == 'study17' and window.form_collapsed
         assert not window.editor_panel.isVisible()
+    else:
+        assert window.filter_name == 'all' and window.current_anchor()[0] == entry.id
+        assert not window.form_collapsed and window.blocks[0].word.hasFocus()
+
+
+@pytest.mark.parametrize('owner,sense', [(-1, 0), (-1, 1), (0, 0)])
+def test_study_edit_locates_all_page_before_loading_form(window, repo, qtbot, monkeypatch, owner, sense):
+    entries = [repo.save(WordEntry(f'word{i}', [Sense('n.', '名词'), Sense('v.', '动词')],
+                                  [RelatedWord(f'child{i}', [Sense('n.', '关联词')])]))
+               for i in range(8)]
+    entry = entries[-1]
+    window.apply_list_page_size(5)
+    window.search_box.setText('word0')
+    window.set_filter('study17')
+    table = window.current_table()
+    window.study_page.reveal(entry.id, True)
+    row = next(i for i, row in enumerate(table.model().rows)
+               if row.entry.id == entry.id and row.owner == owner and row.sense == sense)
+    table.setCurrentIndex(table.model().index(row, 1))
+    window.set_form_collapsed(True)
+    original = window.list_action
+    located = []
+
+    def check_location(entry_id, action):
+        assert window.filter_name == 'all'
+        assert window._display_cache.page_number == 2
+        assert window.current_anchor() == (entry.id, -1, 0, 1)
+        rect = window.table.visualRect(window.table.currentIndex())
+        assert window.table.viewport().rect().intersects(rect)
+        located.append(entry_id)
+        return original(entry_id, action)
+
+    monkeypatch.setattr(window, 'list_action', check_location)
+    table.setFocus()
+    edit_key(qtbot, table)
+    assert located == [entry.id]
+    assert window.search_box.text() == '' and window.applied_keyword() == ''
+    assert window.edit_id == entry.id
+    assert window.form_value() == replace(entry, learned=False, sort_order=None)
+    assert not window.form_collapsed and window.blocks[0].word.hasFocus()
+
+
+@pytest.mark.parametrize('valid', [True, False])
+def test_study_edit_submits_inline_before_switching(window, repo, qtbot, valid):
+    entry = repo.save(WordEntry('word', [Sense('n.', '词')],
+                                [RelatedWord('child', [Sense('n.', '关联词')])]))
+    window.set_filter('study17')
+    table = window.current_table()
+    table.select_entry(entry.id)
+    table.edit(table.currentIndex())
+    editor = table.delegate.editor
+    editor.setText('updated' if valid else '')
+    edit_key(qtbot, editor)
+    if valid:
+        assert window.filter_name == 'all' and window.edit_id == entry.id
+        assert window.blocks[0].word.text() == 'updated'
+    else:
+        assert window.filter_name == 'study17' and window.edit_id is None
+        assert table.delegate.editor is editor
 
 
 @pytest.mark.parametrize('valid', [True, False])

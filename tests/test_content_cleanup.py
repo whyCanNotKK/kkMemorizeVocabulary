@@ -132,6 +132,10 @@ def test_hint_is_visual_only_and_confirmation_requires_exact_command(window, qtb
     for command in CLEANUP_COMMANDS:
         editor.setText(command)
         assert dialog.cleanup_button.isEnabled()
+        assert dialog.cleanup_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+        editor.setFocus()
+        qtbot.keyClick(editor, Qt.Key.Key_Tab)
+        assert not dialog.cleanup_button.hasFocus()
         editor.setText(command + ' ')
         assert not dialog.cleanup_button.isEnabled()
 
