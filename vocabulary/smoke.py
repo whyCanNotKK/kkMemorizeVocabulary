@@ -212,10 +212,11 @@ def run_smoke(app, window, directory: Path):
         QTest.qWait(40)
         assert window.form_collapsed and window.editor_panel.height() <= 60
         assert not window.editor_body.isVisible()
+        assert window.current_table().hasFocus()
         window.grab().save(str(directory / "form-collapsed.png"))
         QTest.mouseClick(window.collapse_button, Qt.MouseButton.LeftButton)
         QTest.qWait(40)
-        assert not window.form_collapsed and window.current_table().hasFocus()
+        assert not window.form_collapsed and window.blocks[0].word.hasFocus()
         assert abs(window.editor_panel.height() - expanded_height) <= 2
         report["checks"].append("collapse_expand_and_restore_form")
         for _ in range(3):
