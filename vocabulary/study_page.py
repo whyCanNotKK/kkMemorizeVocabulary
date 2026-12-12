@@ -110,6 +110,12 @@ class StudyPage(QWidget):
     def reload(self):
         return self.load(StudyContext.now(), generate=True)
 
+    def enter(self):
+        self.timer.check_idle()
+        if self.timer.running and self.tasks:
+            return self.load(self.context)
+        return self.reload()
+
     def load(self, context, *, generate=False):
         self.table.reset_study_input()
         if not self.table.delegate.submit():

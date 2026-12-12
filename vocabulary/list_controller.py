@@ -377,7 +377,7 @@ class ListControllerMixin:
         self.cancel_list_intents()
         self.save_list_view()
         if key == 'study17':
-            if not self.study_page.reload():
+            if not self.study_page.enter():
                 return False
             self.list_jobs.cancel()
             self._list_request = None

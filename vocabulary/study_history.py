@@ -132,11 +132,17 @@ class HistoryModel(QAbstractTableModel):
             value = record.started_at if index.column() == 2 else record.ended_at
             if value is not None:
                 instant = datetime.fromisoformat(value)
+                marker = None
                 if instant.date() == day + timedelta(days=1) and instant.hour < 5:
+                    marker = '次日凌晨'
+                elif (index.column() == 3 and not afternoon
+                      and (instant.date() > day or (instant.date() == day and instant.hour >= 15))):
+                    marker = '上午任务跨时段完成'
+                if marker:
                     if role == Qt.ItemDataRole.DecorationRole:
                         return icon('sparkle', '#e8edf4')
                     if role == Qt.ItemDataRole.ToolTipRole:
-                        return '次日凌晨'
+                        return marker
         if role == TIMING_DIGITS_ROLE and index.column() in TIMING_COLUMNS:
             return self.timing_digits[index.column()]
         if (record is not None and index.column() in TIMING_COLUMNS

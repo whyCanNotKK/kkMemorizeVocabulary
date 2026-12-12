@@ -28,6 +28,104 @@ def mixed_words(repo):
     return words
 
 
+@pytest.mark.parametrize('before,after', [
+    (datetime(2026, 11, 5, 14, 59, 59, tzinfo=BEIJING),
+     datetime(2026, 11, 5, 15, 0, tzinfo=BEIJING)),
+    (datetime(2026, 11, 6, 4, 59, 59, tzinfo=BEIJING),
+     datetime(2026, 11, 6, 5, 0, tzinfo=BEIJING)),
+])
+def test_running_task_survives_boundary_and_reentry(window, repo, monkeypatch, before, after):
+    words = [repo.save(WordEntry(f'word-{i}', [Sense('n.', '释义')])) for i in range(2)]
+    repo.prepare_study(AM)
+    original, following = StudyContext.at(before), StudyContext.at(after)
+    now = [original]
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: now[0]))
+    assert window.set_filter('study17')
+    page = window.study_page
+    ticks = [0]
+    page.timer.clock = lambda: ticks[0]
+    page.set_global_hidden(False)
+    page.complete(words[0].id, 'study')
+    assert page.timer.running
+    counter = repo.study_backup().group_counter
+
+    now[0] = following
+    ticks[0] = 20_000_000_000
+    page.timer.note_activity()
+    page._clock_display.timeout.emit()
+    assert page.context == original and page.timer.running
+    assert window.set_filter('pending')
+    assert window.set_filter('study17')
+    assert page.context == page.timer.context == original
+    assert page.period_label.text() == original.label
+    assert page.timer.running and page.timer.duration_seconds() == 20
+    assert [task.entry.id for task in page.tasks] == [words[1].id]
+    assert words[1].id in page.revealed
+    assert repo.study_task_history(following) is None
+    assert repo.study_backup().group_counter == counter
+
+    ticks[0] += 10_000_000_000
+    page.complete(words[1].id, 'study')
+    history = repo.study_task_history(original)
+    assert history.status == 1 and history.new_done == 2
+    assert history.duration_seconds == 30
+    assert not page.tasks and not page.timer.running
+    assert repo.study_task_history(following) is None
+    assert window.set_filter('pending')
+    assert window.set_filter('study17')
+    assert page.context == following
+
+
+@pytest.mark.parametrize('pause', ['manual', 'idle', 'unstarted'])
+def test_inactive_task_reentry_uses_current_period(window, repo, monkeypatch, pause):
+    repo.save(WordEntry('word', [Sense('n.', '释义')]))
+    now = [AM]
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: now[0]))
+    window.set_filter('study17')
+    page = window.study_page
+    ticks = [0]
+    page.timer.clock = lambda: ticks[0]
+    if pause != 'unstarted':
+        page.toggle_timer()
+        if pause == 'manual':
+            ticks[0] = 12_000_000_000
+            page.toggle_timer()
+    window.set_filter('pending')
+    now[0] = PM
+    if pause == 'idle':
+        # Reentry must detect the timeout even before the next timer poll.
+        ticks[0] = page.timer.IDLE_NS
+    assert window.set_filter('study17')
+    assert page.context == page.timer.context == PM
+    assert not page.timer.running
+    if pause == 'unstarted':
+        assert repo.study_task_history(AM) is None
+    else:
+        history = repo.study_task_history(AM)
+        assert history.status == 0
+        assert history.duration_seconds == (60 if pause == 'idle' else 12)
+    assert repo.study_task_history(PM) is None
+
+
+def test_explicit_refresh_can_switch_running_task_and_saves_time(window, repo, monkeypatch, qtbot):
+    repo.save(WordEntry('word', [Sense('n.', '释义')]))
+    now = [AM]
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: now[0]))
+    window.set_filter('study17')
+    page = window.study_page
+    ticks = [0]
+    page.timer.clock = lambda: ticks[0]
+    page.toggle_timer()
+    ticks[0] = 12_000_000_000
+    now[0] = PM
+    qtbot.mouseClick(page.refresh_button, Qt.MouseButton.LeftButton)
+    assert page.context == page.timer.context == PM
+    assert not page.timer.running
+    assert repo.study_task_history(AM).duration_seconds == 12
+    assert repo.study_task_history(AM).status == 0
+    assert repo.study_task_history(PM) is None
+
+
 @pytest.mark.parametrize('seconds,text', [
     (0, '0 s'), (1, '1 s'), (59, '59 s'), (60, '1 m'), (61, '1 m 1 s'),
     (120, '2 m'), (3599, '59 m 59 s'), (3600, '1 h'), (3601, '1 h'),

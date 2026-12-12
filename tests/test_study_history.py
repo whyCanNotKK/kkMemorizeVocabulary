@@ -547,6 +547,41 @@ def test_history_count_slash_stays_centered_for_different_digit_counts(window, q
             assert slash_pixels(2 * i, column) == reference
 
 
+@pytest.mark.parametrize('afternoon,end,tooltip', [
+    (0, None, None),
+    (0, f'{DAY}T14:59:59+08:00', None),
+    (0, f'{DAY}T15:00:00+08:00', '上午任务跨时段完成'),
+    (0, f'{DAY}T15:18:00+08:00', '上午任务跨时段完成'),
+    (0, f'{DAY + timedelta(days=1)}T05:00:00+08:00', '上午任务跨时段完成'),
+    (1, f'{DAY}T15:18:00+08:00', None),
+    (1, f'{DAY + timedelta(days=1)}T00:18:00+08:00', '次日凌晨'),
+])
+def test_morning_completion_after_1500_uses_existing_white_star(qapp, afternoon, end, tooltip):
+    from vocabulary.theme import icon
+
+    model = HistoryModel()
+    model.load([record(afternoon=afternoon, ended_at=end, status=int(end is not None))], PM)
+    index = model.index(afternoon, 3)
+    assert index.data(Qt.ItemDataRole.ToolTipRole) == tooltip
+    marker = index.data(Qt.ItemDataRole.DecorationRole)
+    if tooltip:
+        assert marker.pixmap(14, 14).toImage() == icon('sparkle', '#e8edf4').pixmap(14, 14).toImage()
+    else:
+        assert marker is None
+    expected = end[11:16].replace(':', '：') if end else '—'
+    assert index.data() == expected
+    assert model.index(afternoon, 2).data(Qt.ItemDataRole.DecorationRole) is None
+
+
+def test_morning_start_after_1500_does_not_show_completion_star(qapp):
+    model = HistoryModel()
+    model.load([record(started_at=f'{DAY}T15:05:00+08:00',
+                       ended_at=f'{DAY}T15:18:00+08:00', status=1)], PM)
+    assert model.index(0, 2).data(Qt.ItemDataRole.DecorationRole) is None
+    assert model.index(0, 2).data(Qt.ItemDataRole.ToolTipRole) is None
+    assert model.index(0, 3).data(Qt.ItemDataRole.ToolTipRole) == '上午任务跨时段完成'
+
+
 def test_times_hide_seconds_and_long_durations_have_hour_minute_tooltips(qapp):
     model = HistoryModel()
     start = f'{DAY.isoformat()}T08:12:59+08:00'
