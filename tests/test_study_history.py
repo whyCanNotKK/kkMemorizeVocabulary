@@ -52,26 +52,26 @@ def test_empty_shows_today_only_and_today_afternoon_is_omitted_until_1500(qapp):
     assert [period_label(model, row) for row in range(2)] == ['上午', '下午']
 
 
-def test_gaps_are_virtual_dates_descending_and_periods_paired(qapp):
+def test_gaps_are_virtual_dates_ascending_and_periods_paired(qapp):
     model = HistoryModel()
     earliest = DAY - timedelta(days=2)
     model.load([record(earliest), record(afternoon=1, id=2)], PM)
     assert model.rowCount() == 6
     assert [model.period(row) for row in range(6)] == [
-        (DAY, 0), (DAY, 1), (DAY - timedelta(days=1), 0),
-        (DAY - timedelta(days=1), 1), (earliest, 0), (earliest, 1)]
-    assert status(model, 1) == '当前任务未完成'
+        (earliest, 0), (earliest, 1), (DAY - timedelta(days=1), 0),
+        (DAY - timedelta(days=1), 1), (DAY, 0), (DAY, 1)]
+    assert status(model, 5) == '当前任务未完成'
     assert text(model, 1, 0) == ''  # Date is shared visually by the pair.
     assert status(model, 2) == status(model, 3) == '完全没背单词'
-    assert text(model, 4, DURATION_COLUMN) == '0 m'
-    assert text(model, 4, REVIEW_COLUMN) == '3 / 7' and text(model, 4, NEW_COLUMN) == '2 / 5'
+    assert text(model, 0, DURATION_COLUMN) == '0 m'
+    assert text(model, 0, REVIEW_COLUMN) == '3 / 7' and text(model, 0, NEW_COLUMN) == '2 / 5'
     assert model.HEADERS == ('日期', '时段', '开始时间', '结束时间', '记忆间隔',
                              '总时长', '有效用时', '效率', '复习词', '新词', '状态')
     assert model.data(model.index(0, 0), Qt.ItemDataRole.BackgroundRole) == model.data(
         model.index(1, 0), Qt.ItemDataRole.BackgroundRole)
     model.load([record(earliest)], AM)
     assert model.rowCount() == 5
-    assert model.period(0) == (DAY, 0) and model.period(1) == (DAY - timedelta(days=1), 0)
+    assert model.period(3) == (DAY - timedelta(days=1), 1) and model.period(4) == (DAY, 0)
 
 
 def test_memory_interval_uses_latest_completed_period_and_skips_gaps(qapp):
@@ -83,12 +83,12 @@ def test_memory_interval_uses_latest_completed_period_and_skips_gaps(qapp):
     previous = record(yesterday, 1, status=1, ended_at=f'{yesterday}T16:00:00+08:00')
     first = record(earlier, status=1, ended_at=f'{earlier}T08:00:00+08:00')
     model.load([current, morning, previous, first], PM)
-    assert [text(model, row, INTERVAL_COLUMN) for row in (0, 1, 2, 3, 6)] == [
-        '16 h', '24 h', '—', '48 h', '—']
+    assert [text(model, row, INTERVAL_COLUMN) for row in range(8)] == [
+        '—', '—', '—', '—', '—', '48 h', '16 h', '24 h']
 
     completed = replace(morning, status=1, ended_at=f'{DAY}T15:00:00+08:00')
     model.load([current, completed, previous, first], PM)
-    assert text(model, 1, INTERVAL_COLUMN) == '1 h'
+    assert text(model, 7, INTERVAL_COLUMN) == '1 h'
     model.load([current], PM)
     assert text(model, 1, INTERVAL_COLUMN) == '—'
 
@@ -318,6 +318,36 @@ def test_history_live_timer_and_completion_refresh(window, repo, monkeypatch, qt
     window.grab().save(str(tmp_path / 'study-history.png'))
 
 
+def test_history_opens_at_bottom_and_preserves_manual_scrolling(window, monkeypatch, qtbot):
+    now = [AM]
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: now[0]))
+    monkeypatch.setattr(window.repository, 'study_task_histories', lambda: [record(DAY - timedelta(days=10))])
+    panel = window.history_panel
+    bar = panel.table.verticalScrollBar()
+
+    def latest_visible():
+        last = panel.model.index(panel.model.rowCount() - 1, 1)
+        return (bar.value() == bar.maximum() > 0
+                and panel.table.viewport().rect().contains(panel.table.visualRect(last)))
+
+    window.set_filter('study17')
+    qtbot.waitUntil(latest_visible)
+    now[0] = PM
+    panel.update_live()
+    qtbot.waitUntil(latest_visible)
+    bar.setValue(2)
+    panel.refresh()
+    qtbot.wait(20)
+    assert bar.value() == 2
+    panel.set_collapsed(True)
+    panel.set_collapsed(False)
+    qtbot.waitUntil(latest_visible)
+    bar.setValue(0)
+    window.set_filter('pending')
+    window.set_filter('study17')
+    qtbot.waitUntil(latest_visible)
+
+
 def test_live_clock_adds_afternoon_at_boundary(window, monkeypatch):
     now = [AM]
     monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: now[0]))
@@ -371,8 +401,8 @@ def test_date_spans_rebuild_after_refresh_and_day_changes(window, monkeypatch):
     assert panel.table.rowSpan(0, 0) == panel.table.rowSpan(2, 0) == 2
     now[0] = StudyContext(DAY + timedelta(days=1), False)
     panel.update_live()
-    assert panel.table.rowSpan(0, 0) == 1
-    assert panel.table.rowSpan(1, 0) == panel.table.rowSpan(3, 0) == 2
+    assert panel.table.rowSpan(0, 0) == panel.table.rowSpan(2, 0) == 2
+    assert panel.table.rowSpan(4, 0) == 1
     records.clear()
     panel.refresh()
     assert panel.model.rowCount() == 1
@@ -401,7 +431,7 @@ def test_date_tooltip_shows_weekday_for_both_periods(qapp):
     model = HistoryModel()
     model.load([record(date(2026, 11, 2))], StudyContext(date(2026, 11, 8), True))
     assert model.rowCount() == 14
-    for row, weekday in enumerate(('周日', '周六', '周五', '周四', '周三', '周二', '周一')):
+    for row, weekday in enumerate(('周一', '周二', '周三', '周四', '周五', '周六', '周日')):
         for period in (0, 1):
             assert model.index(row * 2 + period, 0).data(Qt.ItemDataRole.ToolTipRole) == weekday
 
@@ -452,7 +482,7 @@ def test_history_duration_centers_groups_and_aligns_minute_units(window, qtbot):
     panel = window.history_panel
     panel.set_collapsed(False)
     model, table = panel.model, panel.table
-    model.load([record(DAY - timedelta(days=i), duration_seconds=value)
+    model.load([record(DAY - timedelta(days=len(durations) - 1 - i), duration_seconds=value)
                 for i, value in enumerate(durations)], PM)
     qtbot.wait(20)
     option = QStyleOptionViewItem()

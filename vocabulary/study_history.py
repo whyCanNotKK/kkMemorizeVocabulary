@@ -83,11 +83,7 @@ class HistoryModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.HEADERS)
 
     def period(self, row):
-        if not self.today.afternoon:
-            if row == 0:
-                return self.last, 0
-            row += 1
-        return self.last - timedelta(days=row // 2), row % 2
+        return self.first + timedelta(days=row // 2), row % 2
 
     def task_status(self, day, afternoon, record):
         if record is None:
@@ -442,7 +438,7 @@ class StudyHistoryPanel(QFrame):
         label = f'{"展开" if collapsed else "收起"}背单词记录区域'
         self.collapse_button.setToolTip(label + (' · Alt+↑' if collapsed else ' · Alt+↓'))
         self.collapse_button.setAccessibleName(label)
-        self.refresh()
+        self.refresh(scroll_to_latest=not collapsed)
         if not collapsed:
             if self.isVisible():
                 self._live.start()
@@ -467,10 +463,13 @@ class StudyHistoryPanel(QFrame):
                                  f'<span style="color:{MUTED}"> 个单词</span>')
         self.total_count.setAccessibleName(f'合计 {count} 个单词，彻底完成 {completed} 个单词')
 
-    def refresh(self):
+    def refresh(self, *, scroll_to_latest=False):
         if not self.isVisible():
             return
-        position = self.table.verticalScrollBar().value()
+        bar = self.table.verticalScrollBar()
+        position = bar.value()
+        at_bottom = position == bar.maximum()
+        previous_rows = self.model.rowCount()
         try:
             self.update_total_count(self.repository.study_participant_count(),
                                     self.repository.study_completed_count())
@@ -480,8 +479,12 @@ class StudyHistoryPanel(QFrame):
         except Exception as error:
             self.timer.error.emit(str(error))
             return
-        self.table.verticalScrollBar().setValue(position)
         self.update_height()
+        if scroll_to_latest or (at_bottom and self.model.rowCount() > previous_rows):
+            # Wait for Qt to lay out the expanded table and update the scroll range.
+            QTimer.singleShot(0, self.table.scrollToBottom)
+        else:
+            bar.setValue(position)
 
     def update_live(self):
         if self.model.today != StudyContext.now():
@@ -489,7 +492,7 @@ class StudyHistoryPanel(QFrame):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.refresh()
+        self.refresh(scroll_to_latest=True)
         if not self.collapsed:
             self._live.start()
 
