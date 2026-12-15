@@ -37,6 +37,16 @@ def changes(baseline, draft):
     return new - old, old - new
 
 
+def content_updates(before, draft):
+    """Only explicit edits to existing names broadcast content, never relations."""
+    if before is None:
+        return {}
+    previous = {name(word.text): word for word in [before, *before.related]}
+    return {name(word.text): RelatedWord(word.text, deepcopy(word.senses), word.phonetic)
+            for word in [draft, *draft.related]
+            if name(word.text) in previous and content(word) != content(previous[name(word.text)])}
+
+
 @dataclass
 class LinkConflict:
     target_id: int
@@ -51,6 +61,8 @@ class LinkPlan:
     removed: set[str]
     targets: dict[str, WordEntry]
     conflicts: list[LinkConflict] = field(default_factory=list)
+    updates: dict[str, RelatedWord] = field(default_factory=dict)
+    dependents: dict[int, WordEntry] = field(default_factory=dict)
 
     def drafts(self):
         return deepcopy(self.draft), {word.id: deepcopy(word) for word in self.targets.values()}

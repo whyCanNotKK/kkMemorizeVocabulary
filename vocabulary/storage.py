@@ -14,7 +14,7 @@ from .domain import (CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, DuplicateWord, Related
 from .transfer import ImportConflict, ImportResult
 from .import_merge import AutoMergeResult, plan_auto_merge
 from .related_links import (LinkConflict, LinkPlan, LinkSaveResult, changes as link_changes,
-                            content as link_content, name as link_name, snapshot as link_snapshot,
+                            content as link_content, content_updates, name as link_name, snapshot as link_snapshot,
                             validate_names)
 from .learning import (STAGE_GAPS, SpellingHideSettings, StudyContext, StudyDrawSettings, StudyTask,
                        StudyTaskHistory, next_stage, study_due, study_timestamp)
@@ -48,6 +48,7 @@ class Repository:
         self.spelling_settings_revision = 0
         self.connection = sqlite3.connect(path, timeout=3)
         self.connection.row_factory = sqlite3.Row
+        self.connection.create_function('kk_link_name', 1, link_name, deterministic=True)
         self.connection.execute("PRAGMA foreign_keys=ON")
         self.connection.execute("PRAGMA journal_mode=WAL")
         try:
@@ -159,17 +160,28 @@ class Repository:
         validate_names(draft, before if inline else None)
         self._check_word_name(draft.text, draft.id)
         added, removed = link_changes(baseline, draft)
+        updates = content_updates(before, draft)
         targets = {}
-        for key in sorted(added | removed):
+        for key in sorted(added | removed | updates.keys()):
             row = self.connection.execute('SELECT id FROM words WHERE normalized_text=?', (key,)).fetchone()
             if row is not None and row[0] != draft.id:
                 targets[key] = self.get(row[0])
-        plan = LinkPlan(draft, before, added, removed, targets)
+        plan = LinkPlan(draft, before, added, removed, targets,
+                        updates=updates, dependents=self._content_dependents(updates, draft.id))
         for index, child in enumerate(draft.related):
             target = targets.get(link_name(child.text))
             if link_name(child.text) in added and target and link_content(child) != link_content(target):
                 plan.conflicts.append(LinkConflict(target.id, index))
         return plan
+
+    def _content_dependents(self, updates, source_id):
+        if not updates:
+            return {}
+        placeholders = ','.join('?' for _ in updates)
+        ids = [row[0] for row in self.connection.execute(
+            f'SELECT DISTINCT word_id FROM related_words WHERE kk_link_name(text) IN ({placeholders})',
+            tuple(updates)) if row[0] != source_id]
+        return {entry.id: entry for entry in self.get_entries_by_ids(ids)}
 
     @_content_write
     def save_links(self, plan, draft=None, targets=None):
@@ -184,7 +196,7 @@ class Repository:
             if before is not None and link_snapshot(before) != link_snapshot(plan.before):
                 raise ValueError(stale)
             # Recheck both existing and absent name matches under the write lock.
-            for key in plan.added | plan.removed:
+            for key in plan.added | plan.removed | plan.updates.keys():
                 row = self.connection.execute('SELECT id FROM words WHERE normalized_text=?', (key,)).fetchone()
                 actual = row[0] if row is not None and row[0] != draft.id else None
                 expected = plan.targets.get(key)
@@ -196,10 +208,18 @@ class Repository:
                 if link_snapshot(current) != link_snapshot(expected):
                     raise ValueError(stale)
                 current_targets[key] = current
+            dependents = self._content_dependents(plan.updates, draft.id)
+            if dependents.keys() != plan.dependents.keys() or any(
+                    link_snapshot(current) != link_snapshot(plan.dependents[key])
+                    for key, current in dependents.items()):
+                raise ValueError(stale)
             self._save_entry(draft, counters)
             saved = self.get(draft.id)
             result.append((before, saved))
-            for key, original in current_targets.items():
+            originals = {entry.id: entry for entry in [*dependents.values(), *current_targets.values()]}
+            updates = content_updates(before, draft)
+            for original in originals.values():
+                key = link_name(original.text)
                 updated = deepcopy(original)
                 edited = targets.get(original.id)
                 if edited is not None:
@@ -211,6 +231,10 @@ class Repository:
                 if key in plan.added and not any(link_name(child.text) == link_name(saved.text)
                                                  for child in updated.related):
                     updated.related.append(RelatedWord(saved.text, deepcopy(saved.senses), saved.phonetic))
+                for word in [updated, *updated.related]:
+                    content = updates.get(link_name(word.text))
+                    if content is not None:
+                        word.phonetic, word.senses = content.phonetic, deepcopy(content.senses)
                 if updated != original:
                     self._save_entry(updated, counters)
                     result.append((original, self.get(updated.id)))

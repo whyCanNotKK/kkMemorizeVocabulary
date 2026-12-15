@@ -304,6 +304,7 @@ class ExpandingTextEdit(QPlainTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setProperty('inputLanguage', 'chinese')
         self.content_height = INPUT_HEIGHT
         self.document().setDocumentMargin(0)
         self.setTabChangesFocus(True)

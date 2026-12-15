@@ -936,6 +936,7 @@ class WordTable(QTableView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
         self.setTabKeyNavigation(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalHeader().hide()
         # Hidden header section hints still constrain resizeRowsToContents().
@@ -1132,6 +1133,9 @@ class WordTable(QTableView):
 
     def currentChanged(self, current, previous):
         super().currentChanged(current, previous)
+        # QAbstractItemView enables IME whenever the current cell is editable.
+        # Only our separate text editors accept compositions, never the list.
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)
         if current != previous:
             self.reset_mouse_target()
         row = current.data(Qt.ItemDataRole.UserRole)
@@ -1972,6 +1976,13 @@ class WordTable(QTableView):
                 self.actionRequested.emit(row.entry.id, "study")
         return True
 
+    def inputMethodQuery(self, query):
+        if query == Qt.InputMethodQuery.ImEnabled:
+            # Also reject transient queries while the base focus/selection
+            # handlers are updating WA_InputMethodEnabled.
+            return False
+        return super().inputMethodQuery(query)
+
     def inputMethodEvent(self, event):
         if self.study_mode and self.hasFocus() and self.delegate.editor is None:
             event.accept()
@@ -1981,6 +1992,7 @@ class WordTable(QTableView):
     def focusInEvent(self, event):
         self.reset_mouse_target()
         super().focusInEvent(event)
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)
 
     def focusNextPrevChild(self, next):
         self.reset_mouse_target()

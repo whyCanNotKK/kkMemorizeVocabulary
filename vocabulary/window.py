@@ -20,6 +20,7 @@ from .import_dialog import ImportConflictDialog
 from .related_dialog import LinkQuestion, RelatedConflictDialog
 from .related_links import name as related_name
 from .input_focus import InputFocusPolicy, preserve_focus
+from .input_language import InputLanguagePolicy
 from .pos_picker import PosPicker
 from .form_reorder import FormReorderDrag
 from .form_focus import FormFocusContext
@@ -295,6 +296,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         QApplication.instance().focusChanged.connect(self.focus_changed)
         QTimer.singleShot(0, self.setFocus)
         self.busy_overlay = BusyOverlay(self)
+        self.input_language = InputLanguagePolicy(self)
 
     def copy_text(self, text):
         QApplication.clipboard().setText(text)
@@ -885,6 +887,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
     def _save_form(self):
         if not self.current_table().delegate.submit():
             return False
+        self.refresh_after_inline(requery=False)
         is_new = self.edit_id is None
         try:
             draft = self.form_value()
@@ -949,12 +952,23 @@ class MainWindow(ListControllerMixin, QMainWindow):
                         owners[old] = None if removed else position
                         if not removed:
                             position += 1
-                mapping = LocationMap(owners=owners, replaced=frozenset({-1})
-                                      if before.senses != after.senses else frozenset())
+                replaced = {-1} if before.senses != after.senses else set()
+                for old, child in enumerate(before.related):
+                    new = owners.get(old, old)
+                    if new is not None and child.senses != after.related[new].senses:
+                        replaced.add(old)
+                mapping = LocationMap(owners=owners, replaced=frozenset(replaced))
             changes.append(CommittedChange(before=before, after=after, locations=mapping))
         return changes
 
-    def commit_linked_word(self, row, value):
+    def queue_link_result(self, result, locations=None):
+        self.begin_content_sync()
+        for change in self.link_committed_changes(result, locations):
+            self._pending_entries[change.entry_id] = change
+        if self.current_table().delegate.editor is None:
+            self.refresh_after_inline()
+
+    def commit_linked_word(self, row, value, *, locations=None):
         """Name edits and whole-word pastes share the same atomic link workflow."""
         entry = self.repository.get(row.entry.id)
         if (row.owner == -1 and (entry.text, entry.phonetic, entry.senses) !=
@@ -976,15 +990,11 @@ class MainWindow(ListControllerMixin, QMainWindow):
             locations = LocationMap(owners={i: None if i == row.owner else i - (i > row.owner)
                                              for i in range(len(before.related))})
         else:
-            locations = LocationMap(replaced=frozenset({row.owner}) if pasted else frozenset())
+            locations = locations or LocationMap(replaced=frozenset({row.owner}) if pasted else frozenset())
         result = self.save_with_links(entry, before, inline=True)
         if result is None:
             return False
-        self.begin_content_sync()
-        for change in self.link_committed_changes(result, locations):
-            self._pending_entries[change.entry_id] = change
-        if self.current_table().delegate.editor is None:
-            self.refresh_after_inline()
+        self.queue_link_result(result, locations)
         self.show_notice(f'已删除 {row.word.text}' if removed else '修改已保存')
         return CELL_REMOVED if removed else True
 
@@ -1096,12 +1106,14 @@ class MainWindow(ListControllerMixin, QMainWindow):
             if isinstance(value, RelatedWord):
                 self.repository.replace_word_content(row.entry, row.owner, value)
             elif column == 3 and not value.strip() and len(row.word.senses) > 1:
-                self.repository.remove_inline_content(row.entry, row.owner, row.sense, self.study_page.context)
-                self.show_notice("已删除释义")
                 locations = LocationMap(senses={row.owner: {
                     i: None if i == row.sense else i - (i > row.sense)
                     for i in range(len(row.word.senses))}})
-                self.queue_saved_entry(row.entry.id, before=row.entry, locations=locations)
+                word = RelatedWord(row.word.text, deepcopy(row.word.senses), row.word.phonetic)
+                del word.senses[row.sense]
+                if not self.commit_linked_word(row, word, locations=locations):
+                    return False
+                self.show_notice("已删除释义")
                 return CELL_REMOVED
             else:
                 entry = self.repository.get(row.entry.id)
@@ -1114,6 +1126,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
                         (row.entry.text, row.entry.phonetic, row.entry.senses)
                         or row.owner != -1 and entry.related != row.entry.related):
                     raise ValueError("单词内容已变化，当前输入已保留。")
+                before = deepcopy(entry)
                 target = entry if row.owner == -1 else entry.related[row.owner]
                 if column == 1:
                     target.text = spelling
@@ -1123,7 +1136,12 @@ class MainWindow(ListControllerMixin, QMainWindow):
                     target.senses[row.sense].pos = value
                 elif column == 3:
                     target.senses[row.sense].translation = value
-                self.repository.save(entry)
+                result = self.save_with_links(entry, before, inline=True)
+                if result is None:
+                    return False
+                self.queue_link_result(result)
+                self.show_notice("修改已保存")
+                return True
             locations = (LocationMap(replaced=frozenset({row.owner}))
                          if isinstance(value, RelatedWord) else LocationMap())
             self.queue_saved_entry(row.entry.id, before=row.entry, locations=locations)

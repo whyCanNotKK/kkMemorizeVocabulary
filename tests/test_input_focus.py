@@ -272,17 +272,17 @@ def test_pos_save_failure_keeps_popup_and_retries(inline, repo, qtbot, monkeypat
     index = table.model().index(0, 2)
     qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=table.visualRect(index).center())
     editor = table.delegate.editor
-    save = repo.save
+    save = repo.save_links
 
     def fail(*args):
         raise OSError("locked")
 
-    monkeypatch.setattr(repo, "save", fail)
+    monkeypatch.setattr(repo, "save_links", fail)
     qtbot.keyClick(editor.view(), Qt.Key.Key_2)
     qtbot.wait(10)
     assert table.delegate.editor is editor and editor.view().isVisible()
     assert editor.currentData() == "v." and repo.get(entry.id).senses[0].pos == "n."
-    monkeypatch.setattr(repo, "save", save)
+    monkeypatch.setattr(repo, "save_links", save)
     qtbot.keyClick(editor.view(), Qt.Key.Key_Return)
     assert table.delegate.editor is None and repo.get(entry.id).senses[0].pos == "v."
 

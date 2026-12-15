@@ -486,3 +486,57 @@ def test_linked_edits_preserve_study_records(repo):
     assert [tuple(row) for row in repo.connection.execute('SELECT * FROM memorize_vocabulary_17day')] == progress
     assert repo.study_task_histories() == histories
     assert repo.get(c.id).related == [child('A')]
+
+
+def test_content_broadcast_rolls_back_every_occurrence(repo, monkeypatch):
+    a = repo.save(word('A', [child('B')]))
+    b = repo.save(word('B'))
+    c = repo.save(word('C', [child('B')]))
+    draft = deepcopy(a)
+    draft.related[0].senses = [Sense('v.', 'updated')]
+    plan = repo.prepare_links(draft, a)
+    revision = repo.content_revision
+    original = repo._save_entry
+
+    def fail(entry, counters):
+        original(entry, counters)
+        if entry.id == b.id:
+            raise RuntimeError('disk full during content broadcast')
+
+    monkeypatch.setattr(repo, '_save_entry', fail)
+    with pytest.raises(RuntimeError, match='disk full'):
+        repo.save_links(plan)
+    assert {entry.id: entry for entry in repo.list_entries()} == {e.id: e for e in (a, b, c)}
+    assert repo.content_revision == revision
+
+
+@pytest.mark.parametrize('change', ['appeared', 'changed', 'removed'])
+def test_content_broadcast_rechecks_dependent_snapshots(repo, change):
+    a = repo.save(word('A', [child('B')]))
+    repo.save(word('B'))
+    c = repo.save(word('C', [child('B')]))
+    draft = deepcopy(a)
+    draft.related[0].phonetic = 'new'
+    plan = repo.prepare_links(draft, a)
+    if change == 'appeared':
+        repo.save(word('D', [child('b')]))
+    elif change == 'removed':
+        c.related = []
+        repo.save(c)
+    else:
+        c.related[0].phonetic = 'external'
+        repo.save(c)
+    before = repo.list_entries()
+    with pytest.raises(ValueError, match='单词内容已变化'):
+        repo.save_links(plan)
+    assert repo.list_entries() == before
+
+
+def test_unchanged_content_difference_is_preserved(repo):
+    b = repo.save(word('B', translation='independent'))
+    a = repo.save(word('A', [child('B', 'different')]))
+    draft = deepcopy(a)
+    draft.phonetic = 'changed A only'
+    save(repo, draft, a)
+    assert repo.get(b.id) == b
+    assert repo.get(a.id).related == a.related

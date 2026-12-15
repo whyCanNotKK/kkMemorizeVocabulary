@@ -326,7 +326,7 @@ def test_f2_storage_failure_keeps_editor_and_unsaved_text(edit_list, repo, qtbot
     def fail(*args):
         raise OSError('disk unavailable')
 
-    monkeypatch.setattr(repo, 'save', fail)
+    monkeypatch.setattr(repo, 'save_links', fail)
     qtbot.keyClick(editor, Qt.Key.Key_F2)
     qtbot.wait(10)
     assert table.delegate.editor is editor and editor.hasFocus()
