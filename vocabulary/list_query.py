@@ -86,25 +86,26 @@ def _counts(connection):
 
 
 def _ranked_search(category):
-    # Each text stays separate; neither a cross-field match nor an earlier
-    # position from a lower-priority field can win. SQL positions are 1-based.
+    # Complete field matches precede partial matches. Within either tier,
+    # field priority and earliest position win; texts never join across fields.
     return f"""WITH base AS MATERIALIZED (
         SELECT id,text,learned,sort_order FROM words WHERE {_CATEGORIES[category]}
     ), candidates AS MATERIALIZED (
-        SELECT id AS word_id,0 AS priority,instr(kk_casefold(text),:keyword)-1 AS position FROM base
-        UNION ALL SELECT r.word_id,1,instr(kk_casefold(r.text),:keyword)-1
+        SELECT id AS word_id,0 AS priority,instr(kk_casefold(text),:keyword)-1 AS position,
+            kk_casefold(text)<>:keyword AS partial FROM base
+        UNION ALL SELECT r.word_id,1,instr(kk_casefold(r.text),:keyword)-1,kk_casefold(r.text)<>:keyword
             FROM related_words r JOIN base b ON b.id=r.word_id
-        UNION ALL SELECT s.word_id,2,instr(kk_casefold(s.translation),:keyword)-1
+        UNION ALL SELECT s.word_id,2,instr(kk_casefold(s.translation),:keyword)-1,kk_casefold(s.translation)<>:keyword
             FROM senses s JOIN base b ON b.id=s.word_id
-        UNION ALL SELECT r.word_id,3,instr(kk_casefold(s.translation),:keyword)-1
+        UNION ALL SELECT r.word_id,3,instr(kk_casefold(s.translation),:keyword)-1,kk_casefold(s.translation)<>:keyword
             FROM senses s JOIN related_words r ON r.id=s.related_id JOIN base b ON b.id=r.word_id
     ), hits AS (
-        SELECT word_id,priority,position,
-            ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY priority,position) AS match_number
+        SELECT word_id,partial,priority,position,
+            ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY partial,priority,position) AS match_number
         FROM candidates WHERE position>=0
     ), ordered AS MATERIALIZED (
         SELECT b.id,ROW_NUMBER() OVER (
-            ORDER BY h.priority,h.position,b.learned,b.sort_order,b.id) AS ordinal
+            ORDER BY h.partial,h.priority,h.position,b.learned,b.sort_order,b.id) AS ordinal
         FROM hits h JOIN base b ON b.id=h.word_id WHERE h.match_number=1
     )"""
 

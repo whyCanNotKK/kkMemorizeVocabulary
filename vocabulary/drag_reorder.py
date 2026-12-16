@@ -43,5 +43,22 @@ def group_positions(groups, base=0):
 
 
 def edge_scroll_delta(y, height):
-    return (-max(2, (32 - y) // 2) if y < 32 else
-            max(2, (y - height + 32) // 2) if y > height - 32 else 0)
+    """Pixels per 16 ms tick: gentle near the edge, faster farther outside."""
+    edge = min(32, height / 2)
+    depth = edge - y if y < edge else y - height + edge
+    if depth <= 0:
+        return 0
+    speed = min(20, 1 + int(depth / 16))
+    return -speed if y < edge else speed
+
+
+def drag_scroll_delta(y, height, position, minimum, maximum, base, scope_height):
+    """Scroll outside the viewport too, without leaving the sortable owner."""
+    delta = edge_scroll_delta(y, height)
+    if delta < 0:
+        return -min(-delta, max(0, position - max(minimum, base)))
+    return min(delta, max(0, min(maximum, base + scope_height - height) - position))
+
+
+def projected_drag_point(x, y, width, height):
+    return max(0, min(x, width - 1)), max(0, min(y, height - 1))

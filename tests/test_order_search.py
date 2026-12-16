@@ -345,7 +345,7 @@ def test_search_all_fields_and_filtered_export(window, repo, qtbot, tmp_path, mo
 
 
 @pytest.mark.parametrize("page", ["pending", "learned", "all"])
-def test_search_prioritizes_spellings_before_translations_and_preserves_order(window, repo, page):
+def test_search_prioritizes_complete_matches_then_fields_and_preserves_order(window, repo, page):
     groups = {}
     for learned, prefix in [(False, "pending"), (True, "learned")]:
         entries = [
@@ -378,11 +378,27 @@ def test_search_prioritizes_spellings_before_translations_and_preserves_order(wi
     categories = [False, True] if page == "all" else [page == "learned"]
     window.search_box.setText(" MaTcH ")
     assert visible(window) == [groups[category][index].text
-                               for indices in ([4, 5], [0, 6], [3, 7], [1, 8])
+                               for indices in ([5, 6], [3, 7], [1, 8], [4], [0])
                                for category in categories for index in indices]
     assert repo.list_entries() == original
     window.search_box.setText("   ")
     assert visible(window) == [entry.text for category in categories for entry in groups[category]]
+
+
+@pytest.mark.parametrize("page", ["pending", "learned", "all"])
+def test_search_thin_shows_complete_word_first_without_changing_saved_order(window, repo, page):
+    repo.save(word("thinking", learned=page == "learned"))
+    repo.save(word("within", learned=page == "learned"))
+    repo.save(word("thin", learned=page != "pending"))
+    original = repo.list_entries()
+    window.set_filter(page)
+    window.refresh()
+    window.search_box.setText(" ThIn ")
+    assert visible(window) == ["thin", "thinking", "within"]
+    assert repo.list_entries() == original
+    window.search_box.clear()
+    assert visible(window) == [entry.text for entry in original
+                               if page == "all" or entry.learned == (page == "learned")]
 
 
 @pytest.mark.parametrize('page', ['pending', 'learned', 'all'])
@@ -396,9 +412,9 @@ def test_search_ranks_match_position_within_each_priority(window, repo, page):
             if priority == 0:
                 entry.text = text
                 # A lower-priority prefix hit cannot promote the main spelling hit.
-                entry.related = [RelatedWord('val', [Sense('n.', 'val')])]
+                entry.related = [RelatedWord('val-child', [Sense('n.', 'val meaning')])]
             elif priority == 1:
-                entry.related = [RelatedWord('long-val', [Sense('n.', 'val')]),
+                entry.related = [RelatedWord('long-val', [Sense('n.', 'val meaning')]),
                                  RelatedWord(text, [Sense('n.', 'plain')])]
             elif priority == 2:
                 entry.senses = [Sense('n.', 'long-val'), Sense('v.', text)]

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .domain import POS_OPTIONS, RelatedWord, WordEntry
-from .drag_reorder import ANIMATION_MS, drag_target, edge_scroll_delta, group_positions, in_drag_scope
+from .drag_reorder import ANIMATION_MS, drag_target, drag_scroll_delta, group_positions, projected_drag_point
 from .review_navigation import navigation_step
 from .learning import SpellingHideSettings
 from .study_input import STUDY_TRANSLATION_HEADER, StudyInput, matches_pos
@@ -1728,13 +1728,14 @@ class WordTable(QTableView):
             return
         super().mouseMoveEvent(event)
 
-    def _update_drag_target(self):
+    def _update_drag_target(self, point=None):
         # Compare the dragged group's top edge with the centres of the remaining groups.
-        top = self._drag_point.y() - self._drag_grab_offset + self.verticalScrollBar().value()
+        point = self._drag_point if point is None else point
+        top = point.y() - self._drag_grab_offset + self.verticalScrollBar().value()
         others = [group for i, group in enumerate(self._drag_groups) if i != self._drag_source]
         target = drag_target(self._drag_groups, self._drag_source, self._drag_target, top,
-                             self._drag_base, inside=self.viewport().rect().contains(self._drag_point),
-                             pointer_y=self._drag_point.y() + self.verticalScrollBar().value())
+                             self._drag_base, inside=self.viewport().rect().contains(point),
+                             pointer_y=point.y() + self.verticalScrollBar().value())
         if target == self._drag_target:
             return
         self._drag_target = target
@@ -1753,17 +1754,17 @@ class WordTable(QTableView):
         self.viewport().update()
 
     def _auto_scroll_drag(self):
-        if not self._drag_active or not self.viewport().rect().contains(self._drag_point):
+        if not self._drag_active:
             return
-        if not in_drag_scope(self._drag_groups, self._drag_base,
-                             self._drag_point.y() + self.verticalScrollBar().value()):
-            return
-        y, height = self._drag_point.y(), self.viewport().height()
-        delta = edge_scroll_delta(y, height)
+        viewport = self.viewport()
+        bar = self.verticalScrollBar()
+        delta = drag_scroll_delta(self._drag_point.y(), viewport.height(), bar.value(),
+                                  bar.minimum(), bar.maximum(), self._drag_base,
+                                  sum(group[3] for group in self._drag_groups))
         if delta:
-            bar = self.verticalScrollBar()
             bar.setValue(bar.value() + delta)
-            self._update_drag_target()
+            self._update_drag_target(QPoint(*projected_drag_point(
+                self._drag_point.x(), self._drag_point.y(), viewport.width(), viewport.height())))
             self.viewport().update()
 
     def cancel_drag(self):
@@ -1810,6 +1811,10 @@ class WordTable(QTableView):
             return
         super().mouseReleaseEvent(event)
 
+    def keyboardSearch(self, search):
+        """Disable Qt's implicit prefix selection; study typing is handled explicitly."""
+        return
+
     def keyPressEvent(self, event):
         if self._drag_candidate and event.key() == Qt.Key.Key_Escape:
             self.cancel_drag()
@@ -1847,7 +1852,7 @@ class WordTable(QTableView):
             if modifiers != Qt.KeyboardModifier.NoModifier:
                 super().keyPressEvent(event)
                 return
-            # Suppress Qt's cell navigation and incremental letter search here.
+            # Suppress cell navigation; keyboardSearch disables implicit letter lookup.
             if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_W,
                        Qt.Key.Key_A, Qt.Key.Key_S, Qt.Key.Key_D):
                 event.accept()

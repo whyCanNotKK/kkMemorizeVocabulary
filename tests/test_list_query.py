@@ -16,6 +16,39 @@ def add(repo, name, translation="", related=(), learned=False):
     return repo.save(WordEntry(name, [Sense("n.", translation)], list(related), learned=learned))
 
 
+@pytest.mark.parametrize("category", ["pending", "learned", "all"])
+@pytest.mark.parametrize("keyword,partial,exact", [
+    (" THIN ", "thinking", "thin"), ("STRASSE", "Strassen", "Straße"),
+])
+def test_exact_spelling_wins_before_order_and_pagination(repo, category, keyword, partial, exact):
+    learned = category == "learned"
+    first = add(repo, partial, learned=learned)
+    last = add(repo, "x" + exact, learned=learned)
+    match = add(repo, exact, learned=category != "pending")
+    original = repo.list_entries()
+    page = repo.query_page(category, keyword, page_size=1, anchor_id=match.id)
+    assert page.page_number == 1 and page.total == 3
+    assert page.entries == [match] and page.before_id is None and page.after_id == first.id
+    assert repo.export_entries(category, keyword) == [match, first, last]
+    assert repo.list_entries() == original
+
+
+def test_complete_field_matches_win_before_partial_matches_without_duplicate_entries(repo):
+    partial = add(repo, "thinking")
+    related = add(repo, "within", related=[RelatedWord("THIN", [Sense("n.", "ordinary")])])
+    translation = add(repo, "meaning", "thin")
+    child_translation = add(repo, "other", related=[RelatedWord("child", [Sense("n.", "thin")])])
+    exact = add(repo, "thin", "thin", [RelatedWord("thin", [Sense("n.", "thin")])])
+    assert repo.export_entries("all", "thin") == [exact, related, translation, child_translation, partial]
+    assert repo.query_page("all", "thin").total == 5
+
+
+def test_exact_chinese_translation_precedes_longer_translation(repo):
+    partial = add(repo, "thin", "瘦的")
+    exact = add(repo, "slim", "瘦")
+    assert repo.export_entries("all", "瘦") == [exact, partial]
+
+
 def expected_search(entries, keyword):
     keyword = keyword.strip().casefold()
     found = []
@@ -23,12 +56,14 @@ def expected_search(entries, keyword):
         fields = ((entry.text,), (word.text for word in entry.related),
                   (sense.translation for sense in entry.senses),
                   (sense.translation for word in entry.related for sense in word.senses))
+        matches = []
         for priority, texts in enumerate(fields):
-            positions = [text.casefold().find(keyword) for text in texts]
-            positions = [position for position in positions if position >= 0]
-            if positions:
-                found.append(((priority, min(positions)), entry.id))
-                break
+            for text in texts:
+                text = text.casefold()
+                if keyword in text:
+                    matches.append((text != keyword, priority, text.find(keyword)))
+        if matches:
+            found.append((min(matches), entry.id))
     found.sort(key=lambda item: item[0])
     return [entry_id for _, entry_id in found]
 

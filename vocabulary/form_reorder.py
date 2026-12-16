@@ -3,7 +3,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QRectF, Qt, QT
 from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .drag_reorder import ANIMATION_MS, drag_target, edge_scroll_delta, group_positions, in_drag_scope
+from .drag_reorder import ANIMATION_MS, drag_target, drag_scroll_delta, group_positions, projected_drag_point
 from .theme import PANEL
 
 
@@ -153,11 +153,12 @@ class FormReorderDrag(QObject):
         widget.render(image, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
         return image
 
-    def _update_target(self):
-        top = self.point.y() - self.grab_offset + self.scroll.verticalScrollBar().value()
+    def _update_target(self, point=None):
+        point = self.point if point is None else point
+        top = point.y() - self.grab_offset + self.scroll.verticalScrollBar().value()
         target = drag_target(self.groups, self.source, self.target, top, self.base,
-                             inside=self.scroll.viewport().rect().contains(self.point),
-                             pointer_y=self.point.y() + self.scroll.verticalScrollBar().value())
+                             inside=self.scroll.viewport().rect().contains(point),
+                             pointer_y=point.y() + self.scroll.verticalScrollBar().value())
         if target == self.target:
             return
         self.target = target
@@ -174,16 +175,16 @@ class FormReorderDrag(QObject):
             self.preview.update()
 
     def _scroll(self):
-        if not self.active or not self.scroll.viewport().rect().contains(self.point):
+        if not self.active:
             return
-        if not in_drag_scope(self.groups, self.base,
-                             self.point.y() + self.scroll.verticalScrollBar().value()):
-            return
-        delta = edge_scroll_delta(self.point.y(), self.scroll.viewport().height())
+        viewport = self.scroll.viewport()
+        bar = self.scroll.verticalScrollBar()
+        delta = drag_scroll_delta(self.point.y(), viewport.height(), bar.value(),
+                                  bar.minimum(), bar.maximum(), self.base, self.scope_height)
         if delta:
-            bar = self.scroll.verticalScrollBar()
             bar.setValue(bar.value() + delta)
-            self._update_target()
+            self._update_target(QPoint(*projected_drag_point(
+                self.point.x(), self.point.y(), viewport.width(), viewport.height())))
             self.preview.update()
 
     def paint(self, painter):
