@@ -539,6 +539,7 @@ class ListControllerMixin:
         cache = self._display_cache
         if cache is None or cache.keyword or cache.category == 'all':
             return
+        self.save_list_view()
         try:
             source = next(i for i, entry in enumerate(cache.entries) if entry.id == entry_id)
             if not 0 <= target_index < len(cache.entries):
@@ -571,7 +572,7 @@ class ListControllerMixin:
             if owner is None:
                 self.repository.move_related(entry_id, source, target)
             else:
-                self.repository.move_sense(entry_id, owner, source, target)
+                result = self.repository.move_linked_sense(original, owner, source, target)
         except Exception as error:
             self.show_notice(str(error), True)
             return
@@ -580,7 +581,23 @@ class ListControllerMixin:
         locations = (LocationMap(owners={old: new for new, old in enumerate(permutation)})
                      if owner is None else
                      LocationMap(senses={owner: {old: new for new, old in enumerate(permutation)}}))
-        self.apply_committed_change(CommittedChange(before=original, after=entry, locations=locations))
+        if owner is None:
+            self.apply_committed_change(CommittedChange(before=original, after=entry, locations=locations))
+        else:
+            old_word = original if owner == -1 else original.related[owner]
+            for change in self.link_committed_changes(result, locations):
+                if change.entry_id != entry_id:
+                    # Equal source sequences have a proved positional mapping,
+                    # including duplicate/blank definitions; never match text.
+                    before = change.before
+                    mapped = {i: locations.senses[owner] for i, word in
+                              [(-1, before), *enumerate(before.related)]
+                              if word.text.strip().casefold() == old_word.text.strip().casefold()
+                              and word.senses == old_word.senses}
+                    replaced = change.locations.replaced - mapped.keys()
+                    change = CommittedChange(before=before, after=change.after,
+                        locations=LocationMap(senses=mapped, replaced=frozenset(replaced)))
+                self.apply_committed_change(change)
         self.save_list_view()
 
     def shuffle_words(self):

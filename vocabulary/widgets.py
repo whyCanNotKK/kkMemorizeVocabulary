@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .domain import POS_OPTIONS, SHORTCUT_LABELS, RelatedWord, Sense, normalize_pos
+from .drag_reorder import move_layout_item
 from .theme import MUTED, copy_word_tooltip, draw_related_arrow, draw_symbol, icon, related_drag_tooltip
 from .pos_picker import pos_shortcut
 from .word_paste import handle_word_paste, set_word_field
@@ -456,6 +457,7 @@ class WordBlock(QFrame):
     changed = Signal()
     focused = Signal(object)
     structureChanged = Signal()
+    orderChanged = Signal()
     heightChanged = Signal()
     cursorMoved = Signal()
     copyRequested = Signal()
@@ -658,13 +660,10 @@ class WordBlock(QFrame):
         return None
 
     def move_sense(self, source, target):
-        self.rows.insert(target, self.rows.pop(source))
-        for index, row in enumerate(self.rows):
-            self.sense_layout.removeWidget(row)
-            self.sense_layout.insertWidget(index, row)
+        move_layout_item(self.sense_layout, self.rows, source, target)
         self._refresh_actions()
         self.changed.emit()
-        self.structureChanged.emit()
+        self.orderChanged.emit()
 
     def value(self):
         return RelatedWord(self.word.text(), [row.value() for row in self.rows], self.phonetic.text())

@@ -184,7 +184,7 @@ class Repository:
         return {entry.id: entry for entry in self.get_entries_by_ids(ids)}
 
     @_content_write
-    def save_links(self, plan, draft=None, targets=None):
+    def save_links(self, plan, draft=None, targets=None, *, sense_move=None):
         """Atomically commit the source, comparison edits, and reverse links."""
         draft = clean_entry(draft or plan.draft)
         targets = targets or {}
@@ -213,7 +213,10 @@ class Repository:
                     link_snapshot(current) != link_snapshot(plan.dependents[key])
                     for key, current in dependents.items()):
                 raise ValueError(stale)
-            self._save_entry(draft, counters)
+            if sense_move is None:
+                self._save_entry(draft, counters)
+            else:
+                self._move_sense(*sense_move)
             saved = self.get(draft.id)
             result.append((before, saved))
             originals = {entry.id: entry for entry in [*dependents.values(), *current_targets.values()]}
@@ -392,17 +395,35 @@ class Repository:
         """Reorder definitions of one word without rewriting content or study state."""
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
-            column, owner_id = self._sense_owner(entry_id, owner)
-            ids = [row[0] for row in self.connection.execute(
-                f"SELECT id FROM senses WHERE {column}=? ORDER BY position,id", (owner_id,))]
-            if (type(source) is not int or type(target) is not int
-                    or not 0 <= source < len(ids) or not 0 <= target < len(ids)):
-                raise ValueError("释义排序位置已失效，请重试。")
-            if source == target:
-                return
-            ids.insert(target, ids.pop(source))
-            self.connection.executemany(f"UPDATE senses SET position=? WHERE id=? AND {column}=?",
-                                        [(position, sense_id, owner_id) for position, sense_id in enumerate(ids)])
+            self._move_sense(entry_id, owner, source, target)
+
+    def _move_sense(self, entry_id, owner, source, target):
+        column, owner_id = self._sense_owner(entry_id, owner)
+        ids = [row[0] for row in self.connection.execute(
+            f"SELECT id FROM senses WHERE {column}=? ORDER BY position,id", (owner_id,))]
+        if (type(source) is not int or type(target) is not int
+                or not 0 <= source < len(ids) or not 0 <= target < len(ids)):
+            raise ValueError("释义排序位置已失效，请重试。")
+        if source == target:
+            return
+        ids.insert(target, ids.pop(source))
+        self.connection.executemany(f"UPDATE senses SET position=? WHERE id=? AND {column}=?",
+                                    [(position, sense_id, owner_id) for position, sense_id in enumerate(ids)])
+
+    def move_linked_sense(self, expected, owner, source, target):
+        """Interactive reorder and same-name content updates share one transaction."""
+        if type(owner) is not int or owner < -1 or owner >= len(expected.related):
+            raise ValueError("释义所属单词已失效，请重试。")
+        draft = deepcopy(expected)
+        senses = (draft if owner == -1 else draft.related[owner]).senses
+        if (type(source) is not int or type(target) is not int
+                or not 0 <= source < len(senses) or not 0 <= target < len(senses)):
+            raise ValueError("释义排序位置已失效，请重试。")
+        senses.insert(target, senses.pop(source))
+        plan = self.prepare_links(draft, expected, inline=True)
+        if link_snapshot(plan.before) != link_snapshot(expected):
+            raise ValueError("单词内容已变化，请重试。")
+        return self.save_links(plan, sense_move=(expected.id, owner, source, target))
 
     def _check_word_name(self, text, entry_id):
         normalized = text.casefold()

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .domain import POS_OPTIONS, RelatedWord, WordEntry
-from .drag_reorder import ANIMATION_MS, edge_scroll_delta, group_positions, insertion_index
+from .drag_reorder import ANIMATION_MS, drag_target, edge_scroll_delta, group_positions, in_drag_scope
 from .review_navigation import navigation_step
 from .learning import SpellingHideSettings
 from .study_input import STUDY_TRANSLATION_HEADER, StudyInput, matches_pos
@@ -1732,7 +1732,9 @@ class WordTable(QTableView):
         # Compare the dragged group's top edge with the centres of the remaining groups.
         top = self._drag_point.y() - self._drag_grab_offset + self.verticalScrollBar().value()
         others = [group for i, group in enumerate(self._drag_groups) if i != self._drag_source]
-        target = insertion_index(self._drag_groups, self._drag_source, top, self._drag_base)
+        target = drag_target(self._drag_groups, self._drag_source, self._drag_target, top,
+                             self._drag_base, inside=self.viewport().rect().contains(self._drag_point),
+                             pointer_y=self._drag_point.y() + self.verticalScrollBar().value())
         if target == self._drag_target:
             return
         self._drag_target = target
@@ -1752,6 +1754,9 @@ class WordTable(QTableView):
 
     def _auto_scroll_drag(self):
         if not self._drag_active or not self.viewport().rect().contains(self._drag_point):
+            return
+        if not in_drag_scope(self._drag_groups, self._drag_base,
+                             self._drag_point.y() + self.verticalScrollBar().value()):
             return
         y, height = self._drag_point.y(), self.viewport().height()
         delta = edge_scroll_delta(y, height)
@@ -1784,13 +1789,13 @@ class WordTable(QTableView):
                 self._pending_copy = index
                 self._copy_timer.start(QApplication.doubleClickInterval())
         if self._drag_candidate and event.button() == Qt.MouseButton.LeftButton:
-            accepted = self._drag_active and self.viewport().rect().contains(event.position().toPoint())
+            accepted = self._drag_active
             entry_id = self._drag_candidate[0]
             related = self._related_drag
             sense = self._sense_drag
-            if accepted and (related or sense):
-                content_y = event.position().y() + self.verticalScrollBar().value()
-                accepted = self._drag_base <= content_y < self._drag_base + sum(g[3] for g in self._drag_groups)
+            if accepted:
+                self._drag_point = event.position().toPoint()
+                self._update_drag_target()
             target = self._drag_target if self._drag_active else None
             changed = accepted and target != self._drag_source
             self.cancel_drag()

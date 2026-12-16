@@ -3,7 +3,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QRectF, Qt, QT
 from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .drag_reorder import ANIMATION_MS, edge_scroll_delta, group_positions, insertion_index
+from .drag_reorder import ANIMATION_MS, drag_target, edge_scroll_delta, group_positions, in_drag_scope
 from .theme import PANEL
 
 
@@ -97,11 +97,10 @@ class FormReorderDrag(QObject):
                 self.preview.update()
             return True
         if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-            point = self._point(event)
-            accepted = self.active and self.scroll.viewport().rect().contains(point)
-            if accepted:
-                y = point.y() + self.scroll.verticalScrollBar().value()
-                accepted = self.base <= y < self.base + self.scope_height
+            accepted = self.active
+            if self.active:
+                self.point = self._point(event)
+                self._update_target()
             source_index, target = (self.source, self.target) if self.active else (0, 0)
             kind, owner = self.kind, self.owner
             self.cancel()
@@ -132,9 +131,9 @@ class FormReorderDrag(QObject):
         top = self.items[self.source].mapTo(self.scroll.viewport(), QPoint()).y()
         self.grab_offset = self.candidate[1].y() - top
         self.positions = group_positions(self.groups, self.base)
+        self.active = True
         self.backgrounds = {block: self._snapshot(block) for block in blocks}
         self.images = {item: self._snapshot(item) for item in self.items}
-        self.active = True
         self.handle.setCursor(Qt.CursorShape.ClosedHandCursor)
         self.activeChanged.emit(True)
         self.preview.setGeometry(self.scroll.viewport().rect())
@@ -156,7 +155,9 @@ class FormReorderDrag(QObject):
 
     def _update_target(self):
         top = self.point.y() - self.grab_offset + self.scroll.verticalScrollBar().value()
-        target = insertion_index(self.groups, self.source, top, self.base)
+        target = drag_target(self.groups, self.source, self.target, top, self.base,
+                             inside=self.scroll.viewport().rect().contains(self.point),
+                             pointer_y=self.point.y() + self.scroll.verticalScrollBar().value())
         if target == self.target:
             return
         self.target = target
@@ -174,6 +175,9 @@ class FormReorderDrag(QObject):
 
     def _scroll(self):
         if not self.active or not self.scroll.viewport().rect().contains(self.point):
+            return
+        if not in_drag_scope(self.groups, self.base,
+                             self.point.y() + self.scroll.verticalScrollBar().value()):
             return
         delta = edge_scroll_delta(self.point.y(), self.scroll.viewport().height())
         if delta:

@@ -1,5 +1,6 @@
 """Ordinary-list writes must reach an already loaded study page."""
 from datetime import date
+from copy import deepcopy
 
 import pytest
 
@@ -54,6 +55,37 @@ def test_normal_edit_updates_warm_study_cache(window, repo, qtbot, monkeypatch, 
     assert all(row.entry == expected for row in page.model.rows if row.entry.id == entry.id)
     assert [tuple(row) for row in repo.connection.execute('SELECT * FROM memorize_vocabulary_17day')] == before
     assert repo.study_task_histories() == histories
+
+
+@pytest.mark.parametrize('page_name', ['all', 'search', 'study17'])
+@pytest.mark.parametrize('source_kind', ['main', 'related'])
+def test_linked_sense_reorder_maps_study_selection_without_matching_duplicate_text(
+        window, repo, monkeypatch, page_name, source_kind):
+    context = StudyContext(date(2026, 11, 2), False)
+    monkeypatch.setattr(StudyContext, 'now', classmethod(lambda cls: context))
+    senses = [Sense('n.', ''), Sense('n.', ''), Sense('v.', 'last')]
+    a = repo.save(WordEntry('A', [Sense('n.', 'A')], [RelatedWord('B', deepcopy(senses))]))
+    b = repo.save(WordEntry('B', deepcopy(senses)))
+    c = repo.save(WordEntry('C', [Sense('n.', 'C')], [RelatedWord('B', deepcopy(senses))]))
+    window.set_filter('study17')
+    page = window.study_page
+    page.set_global_hidden(False)
+    source, owner = (b, -1) if source_kind == 'main' else (a, 0)
+    dependent, dependent_owner = (a, 0) if source_kind == 'main' else (b, -1)
+    page.table.setCurrentIndex(page.table._entry_index(dependent.id, dependent_owner, 0, 3))
+    if page_name != 'study17':
+        window.set_filter('all')
+        if page_name == 'search':
+            window.search_box.setText('B')
+    monkeypatch.setattr(window.list_jobs, 'request', lambda *args, **kw: pytest.fail('pure sort must not requery'))
+    window.move_word_sense(source.id, owner, 0, 2)
+    assert page.table.view_state()[0] == (dependent.id, dependent_owner, 2, 3)
+    expected = [senses[1], senses[2], senses[0]]
+    for entry in (a, b, c):
+        actual = repo.get(entry.id)
+        target = actual if entry.id == b.id else actual.related[0]
+        assert target.senses == expected
+        assert page._entry_cache[entry.id] == actual
 
 
 @pytest.mark.parametrize('operation', ['rename', 'add', 'delete'])
@@ -117,7 +149,8 @@ def test_form_save_wins_over_queued_inline_change(window, repo, qtbot, monkeypat
 
 
 @pytest.mark.parametrize('source_kind', ['main', 'related'])
-@pytest.mark.parametrize('field', ['translation', 'pos', 'phonetic', 'add_sense', 'remove_sense'])
+@pytest.mark.parametrize('field', ['translation', 'pos', 'phonetic', 'add_sense', 'remove_sense',
+                                 'reorder_senses', 'form_reorder_senses'])
 def test_same_named_content_reaches_main_related_and_completed_study_words(
         window, repo, qtbot, monkeypatch, source_kind, field):
     context = StudyContext(date(2026, 11, 2), False)
@@ -140,7 +173,13 @@ def test_same_named_content_reaches_main_related_and_completed_study_words(
     window.set_filter('all')
     source, owner = (b, -1) if source_kind == 'main' else (a, 0)
     window.reveal(source.id, True)
-    if field == 'add_sense':
+    if field == 'reorder_senses':
+        window.move_word_sense(source.id, owner, 0, 1)
+    elif field == 'form_reorder_senses':
+        window.reset_form(repo.get(source.id))
+        window.blocks[owner + 1].move_sense(0, 1)
+        assert window._save_form()
+    elif field == 'add_sense':
         window.reset_form(repo.get(source.id))
         block = window.blocks[owner + 1]
         block.add_sense()

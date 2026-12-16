@@ -126,7 +126,10 @@ def test_list_drag_cancel_and_failure_keep_original_order(related_list, window, 
             raise OSError("locked")
         monkeypatch.setattr(repo, "move_related", fail)
     qtbot.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=destination)
-    assert repo.get(entry.id) == entry and repo.get(other.id) == other
+    expected = deepcopy(entry)
+    if cancel in ("outside", "other-parent"):
+        expected.related.append(expected.related.pop(0))
+    assert repo.get(entry.id) == expected and repo.get(other.id) == other
     assert not table._drag_active
 
 

@@ -546,7 +546,9 @@ def test_drag_cancel_does_not_write(window, repo, qtbot, cancel):
     if cancel == "outside":
         destination = QPoint(origin.x(), -10)
     qtbot.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=destination)
-    assert repo.list_entries() == entries and not table._drag_active
+    expected = [entries[1], entries[2], entries[0]] if cancel == "outside" else entries
+    assert [item.id for item in repo.list_entries()] == [item.id for item in expected]
+    assert not table._drag_active
 
 
 def test_drag_edge_autoscroll_and_failure_restores_order(window, repo, qtbot, monkeypatch):

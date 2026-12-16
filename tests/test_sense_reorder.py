@@ -62,6 +62,47 @@ def test_storage_reorder_failure_rolls_back_all_positions(repo, owner):
     assert repo.get(entry.id) == entry
 
 
+@pytest.mark.parametrize('owner', [-1, 0])
+def test_linked_reorder_keeps_source_ids_and_rolls_back_on_target_failure(repo, owner):
+    entry = repo.save(word())
+    edited = owner_word(entry, owner)
+    target = repo.save(WordEntry(edited.text if owner == 0 else 'other', deepcopy(edited.senses),
+                                [RelatedWord(edited.text, deepcopy(edited.senses))]
+                                if owner == -1 else []))
+    before = {e.id: e for e in (entry, target)}
+    ids = repo.connection.execute(
+        'SELECT id,word_id,related_id,pos,translation FROM senses WHERE word_id=? OR related_id IN '
+        '(SELECT id FROM related_words WHERE word_id=?) ORDER BY id', (entry.id, entry.id)).fetchall()
+    revision = repo.content_revision
+    repo.connection.execute(f'''CREATE TRIGGER reject_linked_reorder BEFORE UPDATE ON words
+        WHEN NEW.id={target.id} BEGIN SELECT RAISE(ABORT,'locked'); END''')
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.move_linked_sense(entry, owner, 0, 2)
+    assert {e.id: e for e in repo.list_entries()} == before
+    assert repo.content_revision == revision
+    repo.connection.execute('DROP TRIGGER reject_linked_reorder')
+    repo.move_linked_sense(entry, owner, 0, 2)
+    assert ids == repo.connection.execute(
+        'SELECT id,word_id,related_id,pos,translation FROM senses WHERE word_id=? OR related_id IN '
+        '(SELECT id FROM related_words WHERE word_id=?) ORDER BY id', (entry.id, entry.id)).fetchall()
+    expected = deepcopy(edited.senses)
+    expected.append(expected.pop(0))
+    other = repo.get(target.id)
+    assert (other.senses if owner == 0 else other.related[0].senses) == expected
+
+
+def test_linked_reorder_rejects_stale_source_snapshot(repo):
+    entry = repo.save(word())
+    current = deepcopy(entry)
+    current.related[0].senses.reverse()
+    repo.save(current)
+    revision = repo.content_revision
+    with pytest.raises(ValueError, match='单词内容已变化'):
+        repo.move_linked_sense(entry, 0, 0, 2)
+    assert repo.get(entry.id) == current
+    assert repo.content_revision == revision
+
+
 @pytest.fixture(params=["pending", "all", "learned", "study17", "search"])
 def sense_list(window, repo, qtbot, monkeypatch, request):
     entry = repo.save(word(learned=request.param == "learned"))
@@ -112,7 +153,10 @@ def test_drag_sense_in_each_list_preserves_other_words_and_learning(
     expected = deepcopy(entry)
     senses = owner_word(expected, owner).senses
     senses.insert(target, senses.pop(source))
-    assert repo.get(entry.id) == expected and repo.get(other.id) == other
+    expected_other = deepcopy(other)
+    if owner == 0:
+        expected_other.related[0].senses = deepcopy(senses)
+    assert repo.get(entry.id) == expected and repo.get(other.id) == expected_other
     assert repo.study_backup().records == progress
     assert [row.word.senses[row.sense] for row in table.model().rows
             if row.entry.id == entry.id and row.owner == owner] == senses
@@ -139,9 +183,15 @@ def test_sense_drag_cancel_or_failure_preserves_order(sense_list, repo, qtbot, m
     elif cancel == "failure":
         def fail(*args):
             raise OSError("locked")
-        monkeypatch.setattr(repo, "move_sense", fail)
+        monkeypatch.setattr(repo, "move_linked_sense", fail)
     qtbot.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=destination)
-    assert repo.get(entry.id) == entry and repo.get(other.id) == other
+    expected, expected_other = deepcopy(entry), deepcopy(other)
+    if cancel in ("outside", "other-word"):
+        senses = owner_word(expected, owner).senses
+        senses.append(senses.pop(0))
+        if owner == 0:
+            expected_other.related[0].senses = deepcopy(senses)
+    assert repo.get(entry.id) == expected and repo.get(other.id) == expected_other
     assert not table.dragging
 
 

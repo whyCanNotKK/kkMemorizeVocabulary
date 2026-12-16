@@ -257,5 +257,9 @@ def test_definition_drag_cancel_keeps_original_inputs(window, qtbot, related, ca
         destination = window.blocks[int(not related)].rows[0].mapTo(viewport, QPoint(10, 10))
     qtbot.mouseRelease(drag, Qt.MouseButton.LeftButton,
                        pos=drag.mapFromGlobal(viewport.mapToGlobal(destination)))
+    if cancel in ("outside", "other-word"):
+        rows.append(rows.pop(0))
+        word = before.related[0] if related else before
+        word.senses.append(word.senses.pop(0))
     assert block.rows == rows and window.form_value() == before
     assert not window.form_drag.active and not window.shortcuts.suspended

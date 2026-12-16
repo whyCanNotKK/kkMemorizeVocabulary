@@ -23,6 +23,7 @@ from .input_focus import InputFocusPolicy, preserve_focus
 from .input_language import InputLanguagePolicy
 from .pos_picker import PosPicker
 from .form_reorder import FormReorderDrag
+from .drag_reorder import move_layout_item
 from .form_focus import FormFocusContext
 from .shortcuts import SettingsDialog, ShortcutManager
 from .table import CELL_REMOVED, WordTable, WordTableModel
@@ -53,6 +54,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.duplicate_id = None
         self._closing = False
         self.form_collapsed = False
+        self._reorder_scroll = None
         self.setWindowTitle("kkMemorizeVocabulary")
         self.setWindowIcon(icon("book", ACCENT))
         self.resize(1040, 820)
@@ -431,15 +433,24 @@ class MainWindow(ListControllerMixin, QMainWindow):
             height = min(required, self.centralWidget().height() // 2)
         self.editor_panel.setFixedHeight(height)
         self.centralWidget().layout().activate()
-        QTimer.singleShot(0, self.ensure_current_input_visible)
+        preserved = self._reorder_scroll
+        if preserved is not None:
+            self.form_layout.activate()
+            self.form_scroll.verticalScrollBar().setValue(preserved)
+            QTimer.singleShot(0, self.finish_form_reorder_layout)
+        else:
+            QTimer.singleShot(0, self.ensure_current_input_visible)
+
+    def finish_form_reorder_layout(self):
+        position = self._reorder_scroll
+        if position is not None:
+            self.form_scroll.verticalScrollBar().setValue(position)
+            self._reorder_scroll = None
 
 
     def move_form_related(self, source, target):
-        self.blocks.insert(target + 1, self.blocks.pop(source + 1))
-        for index, block in enumerate(self.blocks):
-            self.form_layout.removeWidget(block)
-            self.form_layout.insertWidget(index, block)
-        self.update_tab_order()
+        move_layout_item(self.form_layout, self.blocks, source + 1, target + 1)
+        self.update_tab_order(preserve_view=True)
         self.form_changed()
 
 
@@ -524,6 +535,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         block.spellingMoveRequested.connect(lambda step: self.move_form_spelling(block, step))
         block.changed.connect(self.form_changed)
         block.structureChanged.connect(self.update_tab_order)
+        block.orderChanged.connect(lambda: self.update_tab_order(preserve_view=True))
         block.heightChanged.connect(self.schedule_editor_resize)
         block.cursorMoved.connect(self.ensure_current_input_visible)
         position = len(self.blocks) if position is None else position
@@ -653,7 +665,9 @@ class MainWindow(ListControllerMixin, QMainWindow):
     def current_table(self):
         return self.study_page.table if self.filter_name == 'study17' else self.table
 
-    def update_tab_order(self):
+    def update_tab_order(self, *, preserve_view=False):
+        if preserve_view and self._reorder_scroll is None:
+            self._reorder_scroll = self.form_scroll.verticalScrollBar().value()
         self.schedule_editor_resize()
         chain = [field for block in self.blocks for field in block.input_order()]
         for first, second in zip(chain, chain[1:]):
@@ -733,6 +747,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
             QTimer.singleShot(0, lambda: self.ensure_focus_visible(new))
 
     def ensure_focus_visible(self, widget):
+        if self._reorder_scroll is not None or self.form_drag.candidate is not None:
+            return
         if (not self._closing and not self.form_collapsed and shiboken6.isValid(widget)
                 and widget is QApplication.focusWidget()):
             self.form_layout.activate()
