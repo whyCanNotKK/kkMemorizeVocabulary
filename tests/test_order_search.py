@@ -345,7 +345,7 @@ def test_search_all_fields_and_filtered_export(window, repo, qtbot, tmp_path, mo
 
 
 @pytest.mark.parametrize("page", ["pending", "learned", "all"])
-def test_search_prioritizes_complete_matches_then_fields_and_preserves_order(window, repo, page):
+def test_search_prioritizes_main_spelling_then_other_exact_matches_and_preserves_order(window, repo, page):
     groups = {}
     for learned, prefix in [(False, "pending"), (True, "learned")]:
         entries = [
@@ -378,11 +378,21 @@ def test_search_prioritizes_complete_matches_then_fields_and_preserves_order(win
     categories = [False, True] if page == "all" else [page == "learned"]
     window.search_box.setText(" MaTcH ")
     assert visible(window) == [groups[category][index].text
-                               for indices in ([5, 6], [3, 7], [1, 8], [4], [0])
+                               for indices in ([4, 5], [6], [3, 7], [1, 8], [0])
                                for category in categories for index in indices]
     assert repo.list_entries() == original
     window.search_box.setText("   ")
     assert visible(window) == [entry.text for category in categories for entry in groups[category]]
+
+
+def test_search_import_shows_important_before_impost(window, repo):
+    repo.save(WordEntry("impost", [Sense("n.", "税")], [RelatedWord("import", [Sense("v.", "进口")])]))
+    repo.save(word("importance"))
+    repo.save(word("important"))
+    repo.save(word("import"))
+    window.refresh()
+    window.search_box.setText("import")
+    assert visible(window) == ["import", "important", "importance", "impost"]
 
 
 @pytest.mark.parametrize("page", ["pending", "learned", "all"])

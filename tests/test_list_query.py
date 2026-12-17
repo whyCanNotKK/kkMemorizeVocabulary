@@ -33,14 +33,16 @@ def test_exact_spelling_wins_before_order_and_pagination(repo, category, keyword
     assert repo.list_entries() == original
 
 
-def test_complete_field_matches_win_before_partial_matches_without_duplicate_entries(repo):
+def test_main_spelling_wins_even_when_other_fields_match_exactly_without_duplicates(repo):
     partial = add(repo, "thinking")
     related = add(repo, "within", related=[RelatedWord("THIN", [Sense("n.", "ordinary")])])
     translation = add(repo, "meaning", "thin")
     child_translation = add(repo, "other", related=[RelatedWord("child", [Sense("n.", "thin")])])
     exact = add(repo, "thin", "thin", [RelatedWord("thin", [Sense("n.", "thin")])])
-    assert repo.export_entries("all", "thin") == [exact, related, translation, child_translation, partial]
-    assert repo.query_page("all", "thin").total == 5
+    assert repo.export_entries("all", "thin") == [exact, partial, related, translation, child_translation]
+    page = repo.query_page("all", "thin", page_size=2, anchor_id=partial.id)
+    assert page.total == 5 and page.page_number == 1
+    assert page.entries == [exact, partial] and page.after_id == related.id
 
 
 def test_exact_chinese_translation_precedes_longer_translation(repo):
@@ -61,7 +63,9 @@ def expected_search(entries, keyword):
             for text in texts:
                 text = text.casefold()
                 if keyword in text:
-                    matches.append((text != keyword, priority, text.find(keyword)))
+                    position = text.find(keyword)
+                    prefix_length = len(text) if priority == 0 and position == 0 else 0
+                    matches.append((priority != 0, text != keyword, priority, position, prefix_length))
         if matches:
             found.append((min(matches), entry.id))
     found.sort(key=lambda item: item[0])
