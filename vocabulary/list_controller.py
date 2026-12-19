@@ -192,9 +192,12 @@ class ListControllerMixin:
         self.restore_loading_focus(request.intent)
 
     def restore_loading_focus(self, action):
-        if (self.isActiveWindow() and action and action.get('restore_focus')
+        # setFocus on an inactive window only sets its next focused child.
+        # While away, restore only focus that we parked on the window itself.
+        focus = self.focusWidget()
+        if (action and action.get('restore_focus') and (self.isActiveWindow() or focus is self)
                 and action.get('focus_generation', self.input_focus.generation) == self.input_focus.generation
-                and id(QApplication.focusWidget()) == action.get('loading_focus_id')):
+                and id(focus) == action.get('loading_focus_id')):
             with self.table.preserve_view():
                 self.table.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -252,12 +255,9 @@ class ListControllerMixin:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
         elif focus_current and action['kind'] in {'top', 'enter', 'activate', 'locate', 'locate_edit', 'marked', 'saved_edit'}:
             self.focus_list_result(first=top)
-        # Ordinary search updates preserve the actual input/list focus.
-        if action['kind'] == 'search':
-            self.restore_loading_focus(action)
         if focus_current and action['kind'] == 'focus_search':
             self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
-        if action['kind'] == 'restore':
+        if action['kind'] in {'restore', 'search'} or not focus_current:
             self.restore_loading_focus(action)
         self.update_visibility_button()
         self.save_list_view()

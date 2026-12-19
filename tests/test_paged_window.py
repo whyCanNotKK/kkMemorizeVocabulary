@@ -5,7 +5,7 @@ from threading import Event
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QWidget
 
 from vocabulary.domain import RelatedWord, Sense, WordEntry
 from vocabulary.learning import StudyContext
@@ -814,6 +814,37 @@ def test_ctrl_paging_never_transfers_focus_to_form_during_loading(
     finally:
         release.set()
         app.focusChanged.disconnect(record)
+
+
+def test_search_reload_finishing_while_away_remembers_list_focus(make_window, repo, qtbot, monkeypatch):
+    seed(repo)
+    window = make_window()
+    window.search_box.setText('word')
+    settled(qtbot, window, keyword='word')
+    window.table.setFocus()
+    other = QWidget()
+    qtbot.addWidget(other)
+    release = Event()
+    query = PageReader.query_page
+
+    def blocked(self, *args, **kwargs):
+        release.wait(5)
+        return query(self, *args, **kwargs)
+
+    monkeypatch.setattr(PageReader, 'query_page', blocked)
+    try:
+        window.request_list('pending', 'word', force=True)
+        assert QApplication.focusWidget() is window
+        other.show()
+        other.activateWindow()
+        qtbot.waitUntil(other.isActiveWindow)
+    finally:
+        release.set()
+    settled(qtbot, window, keyword='word')
+    assert other.isActiveWindow()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    assert window.table.hasFocus()
 
 
 @pytest.mark.parametrize('fail', [False, True])

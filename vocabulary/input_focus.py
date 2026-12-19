@@ -313,7 +313,9 @@ class InputFocusPolicy(QObject):
         if main and isinstance(source, QAbstractButton) and kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
             if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 return True
-        if kind == QEvent.Type.FocusIn:
+        # Qt forwards focus events to the style before emitting focusChanged.
+        # Only the actual widget determines whether to preserve the caret.
+        if kind == QEvent.Type.FocusIn and isinstance(source, QWidget):
             self._activation_target = (source if event.reason() in
                                        (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason) else None)
         if kind == QEvent.Type.FocusIn and not self.restoring and not self._preserve_depth:

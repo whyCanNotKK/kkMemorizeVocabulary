@@ -803,7 +803,9 @@ class WordDelegate(QStyledItemDelegate):
     def _focus_out(self, editor):
         if self.editor is not editor or not shiboken6.isValid(editor) or self._committing:
             return
-        focus = QApplication.focusWidget()
+        # Qt remembers this window's focused child while another app is active.
+        # Only leaving the editor within this window should commit the draft.
+        focus = self.view.window().focusWidget()
         if isinstance(editor, WordNameEditor) and editor.owns_focus(focus):
             return
         if focus is editor or (focus and editor.isAncestorOf(focus)):

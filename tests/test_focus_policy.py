@@ -1,7 +1,7 @@
 """User-facing focus contracts: real clicks, modal return and late results."""
 import pytest
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QAbstractButton, QDialog, QFileDialog
+from PySide6.QtWidgets import QApplication, QAbstractButton, QDialog, QFileDialog, QWidget
 
 from vocabulary.domain import WordEntry, Sense, RelatedWord
 from vocabulary.draft_reset_dialog import DraftResetDialog
@@ -143,6 +143,53 @@ def test_cancel_list_delete_returns_to_form_input(window, repo, qtbot):
     qtbot.wait(20)
     assert field.hasFocus() and field.selectedText() == 'ra'
     assert repo.get(entry.id) == entry
+
+
+@pytest.mark.parametrize('field', ['list', 'search', 'form', 'word', 'phonetic', 'translation'])
+def test_window_switch_preserves_search_result_focus_and_edit(window, repo, qtbot, field):
+    entry = repo.save(WordEntry('import', [Sense('n.', 'original')]))
+    window.refresh()
+    window.search_box.setText('import')
+    table = window.table
+    table.select_entry(entry.id)
+    if field in ('word', 'phonetic', 'translation'):
+        table.edit(table.model().index(0, 3 if field == 'translation' else 1))
+        editor = table.delegate.editor
+        target = editor.phonetic if field == 'phonetic' else editor
+    else:
+        target = {'list': table, 'search': window.search_box, 'form': window.blocks[0].word}[field]
+    target.setFocus()
+    if field == 'translation':
+        target.setPlainText('draft')
+        cursor = target.textCursor()
+        cursor.setPosition(2)
+        target.setTextCursor(cursor)
+    elif field != 'list':
+        if field != 'search':
+            target.setText('draft')
+        target.setSelection(1, 2)
+    assert QApplication.focusWidget() is target
+
+    other = QWidget()
+    qtbot.addWidget(other)
+    other.show()
+    other.activateWindow()
+    qtbot.waitUntil(other.isActiveWindow)
+    qtbot.wait(10)  # Let deferred FocusOut handlers run while the window is inactive.
+    assert other.isActiveWindow()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    qtbot.wait(10)
+    assert QApplication.focusWidget() is target
+    assert repo.get(entry.id) == entry
+    if field == 'translation':
+        assert target.toPlainText() == 'draft' and target.textCursor().position() == 2
+    elif field != 'list':
+        assert target.selectedText() == ('mp' if field == 'search' else 'ra')
+    if field == 'word':
+        window.blocks[0].word.setFocus()
+        qtbot.waitUntil(lambda: table.delegate.editor is None)
+        assert repo.get(entry.id).text == 'draft'
 
 
 def test_restore_does_not_activate_over_another_window(window, qtbot):
