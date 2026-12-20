@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import dataclass
 import logging
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from .draft_reset_dialog import DraftResetDialog
 from .unsaved_input_dialog import UnsavedInputDialog
 from .import_dialog import ImportConflictDialog
 from .related_dialog import LinkQuestion, RelatedConflictDialog
-from .related_links import name as related_name
+from .related_links import name as related_name, snapshot as link_snapshot
 from .input_focus import InputFocusPolicy, preserve_focus
 from .input_language import InputLanguagePolicy
 from .pos_picker import PosPicker
@@ -36,7 +37,21 @@ from .theme import ACCENT, GOLD, MUTED, icon
 from .transfer import ImportSource, write_entries
 from .transfer_jobs import run_repository_task
 from .widgets import FloatingNotice, PosCombo, SearchBox, WordBlock, button, confirm_remove
-from .word_clipboard import encode
+from .word_batch import WordPaste, merge_words
+from .word_paste import WordClipboard
+
+
+@dataclass
+class FormPasteUndo:
+    target: WordBlock
+    replaced: dict[WordBlock, RelatedWord]
+    removed: list[tuple[int, RelatedWord]]
+    inserted: list[WordBlock]
+
+    def detach(self):
+        for block in (self.target, *self.replaced, *self.inserted):
+            if block.paste_undo is self:
+                block.paste_undo = None
 
 
 class MainWindow(ListControllerMixin, QMainWindow):
@@ -129,6 +144,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.table.editDeferred.connect(self.defer_list_edit)
         list_layout.addWidget(self.table, 1)
         self.pagination = PaginationBar()
+        self.word_clipboard = WordClipboard(self)
+        self.word_clipboard.changed.connect(self.pagination.copied_words.set_spellings)
         self.list_loading_label = self.pagination.loading_label
         self.pagination.pageRequested.connect(self.change_page)
         list_layout.addWidget(self.pagination)
@@ -139,6 +156,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.study_page.table.editPreparationRequested.connect(self.prepare_list_edit)
         self.study_page.table.copyRequested.connect(self.copy_text)
         for table in (self.table, self.study_page.table):
+            table.word_clipboard = self.word_clipboard
             table.entryCycleRestartRequested.connect(lambda: self.set_global_hidden(True))
             table.wholeWordCopyRequested.connect(self.copy_whole_word)
             table.pasteRejected.connect(self.toast_paste_error)
@@ -345,13 +363,11 @@ class MainWindow(ListControllerMixin, QMainWindow):
     def copy_whole_word(self, word):
         self.current_table().cancel_pending_copy()
         try:
-            content = encode(word)
+            copied = self.word_clipboard.copy(word)
         except WordContentValidationError as error:
             self.toast.show_message(f"整词复制失败：{error.field}不能为空")
             return
-        clipboard = QApplication.clipboard()
-        clipboard.setText(content)
-        if not clipboard.ownsClipboard() and clipboard.text() != content:
+        if not copied:
             self.toast.show_message("无法写入剪贴板，请重试")
             return
         self.toast.show_message(f"已复制：{word.text.strip()}的拼写、音标和所有释义")
@@ -529,8 +545,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
 
     def add_block(self, text="", senses=None, related=False, *, position=None, phonetic=""):
-        block = WordBlock(text, senses, related, phonetic=phonetic)
+        block = WordBlock(text, senses, related, phonetic=phonetic, clipboard=self.word_clipboard)
         block.copyRequested.connect(lambda: self.copy_form_word(block))
+        block.pasteRequested.connect(lambda words, field: self.paste_form_words(block, words, field))
+        block.undoPasteRequested.connect(lambda field: self.undo_form_paste(block.paste_undo, field))
         block.pasteRejected.connect(self.toast_paste_error)
         block.spellingMoveRequested.connect(lambda step: self.move_form_spelling(block, step))
         block.changed.connect(self.form_changed)
@@ -543,6 +561,48 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.blocks.insert(position, block)
         self.update_related_actions()
         return block
+
+    def paste_form_words(self, target, words, field):
+        before = self.form_value()
+        result = merge_words(before, self.blocks.index(target) - 1, words)
+        positions = result.owners(len(before.related))
+        replaced = {self.blocks[i + 1]: self.blocks[i + 1].value() for i in result.replaced}
+        removed = [(i + 1, before.related[i]) for i, new in positions.items() if new is None]
+        undo = FormPasteUndo(target, replaced, removed, [])
+        for position, _ in reversed(removed):
+            self._discard_block(self.blocks[position])
+        if -1 in result.replaced:
+            self.blocks[0].replace_content(result.entry, field)
+        for index, (source, word) in enumerate(zip(result.sources, result.entry.related), 1):
+            if source is None:
+                undo.inserted.append(self.add_block(word.text, word.senses, True, position=index,
+                                                    phonetic=word.phonetic))
+            elif source in result.replaced:
+                target.replace_content(word, field)
+        for block in {target, *replaced, *undo.inserted}:
+            if block.paste_undo:
+                block.paste_undo.detach()
+            block.paste_undo = undo
+        self._finish_form_paste()
+
+    def undo_form_paste(self, undo, field):
+        undo.detach()
+        move_focus = self.focused_block() in undo.inserted
+        for block in undo.inserted:
+            self._discard_block(block)
+        for position, word in undo.removed:
+            self.add_block(word.text, word.senses, True, position=position, phonetic=word.phonetic)
+        for block, word in undo.replaced.items():
+            block.replace_content(word, field)
+        if move_focus:
+            self.restore_input_focus(undo.target.word)
+        self._finish_form_paste()
+
+    def _finish_form_paste(self):
+        self.update_related_actions()
+        self.form_changed()
+        self.update_tab_order()
+        self.ensure_current_input_visible()
 
     def move_form_spelling(self, block, step):
         if (block not in self.blocks or not block.word.hasFocus()
@@ -559,6 +619,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.set_form_collapsed(False)
         self.active_block = None
         for block in self.blocks:
+            if block.paste_undo:
+                block.paste_undo.detach()
             self.form_layout.removeWidget(block)
             block.hide()
             block.deleteLater()
@@ -853,12 +915,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.input_focus.restore(snapshot)
             return
         position = self.blocks.index(block)
-        self.blocks.remove(block)
-        if self.active_block is block:
-            self.active_block = None
-        self.form_layout.removeWidget(block)
-        block.hide()
-        block.deleteLater()
+        self._discard_block(block)
         self.update_related_actions()
         self.form_changed()
         self.update_tab_order()
@@ -866,6 +923,16 @@ class MainWindow(ListControllerMixin, QMainWindow):
             self.restore_input_focus(self.blocks[min(position, len(self.blocks) - 1)].word)
         else:
             self.input_focus.restore(snapshot)
+
+    def _discard_block(self, block):
+        if block.paste_undo:
+            block.paste_undo.detach()
+        self.blocks.remove(block)
+        if self.active_block is block:
+            self.active_block = None
+        self.form_layout.removeWidget(block)
+        block.hide()
+        block.deleteLater()
 
     def add_sense(self):
         block = self.focused_block()
@@ -1014,6 +1081,27 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.show_notice(f'已删除 {row.word.text}' if removed else '修改已保存')
         return CELL_REMOVED if removed else True
 
+    def commit_word_paste(self, row, paste):
+        before = self.repository.get(row.entry.id)
+        if link_snapshot(before) != link_snapshot(row.entry):
+            raise ValueError('单词内容已变化，当前输入已保留。')
+        draft = deepcopy(before)
+        draft.text, draft.phonetic = paste.entry.text, paste.entry.phonetic
+        draft.senses, draft.related = paste.entry.senses, list(paste.entry.related)
+        removed = paste.focus >= 0 and not draft.related[paste.focus].text.strip()
+        owners = paste.owners(len(before.related))
+        if removed:
+            del draft.related[paste.focus]
+            for old, new in owners.items():
+                if new is not None:
+                    owners[old] = None if new == paste.focus else new - (new > paste.focus)
+        result = self.save_with_links(draft, before, inline=True)
+        if result is None:
+            return False
+        self.queue_link_result(result, LocationMap(owners=owners, replaced=paste.replaced))
+        self.show_notice('修改已保存')
+        return CELL_REMOVED if removed else True
+
     def scroll_to_new_word(self, entry_id):
         if self._closing or self.table.delegate.editor:
             return
@@ -1099,6 +1187,10 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def commit_cell(self, row, column, value):
         try:
+            if isinstance(value, WordPaste):
+                if value.focus != -1 or value.entry.text.strip():
+                    return self.commit_word_paste(row, value)
+                value = value.entry.text  # Existing empty main word deletion.
             if column == 1 or isinstance(value, RelatedWord):
                 spelling = (value.text if isinstance(value, RelatedWord) else
                             value[0] if isinstance(value, tuple) else value)

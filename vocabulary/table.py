@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from contextlib import contextmanager
 from copy import deepcopy
 from collections import OrderedDict
@@ -28,6 +28,7 @@ from .theme import (ACCENT, GOLD, MUTED, TEXT, copy_word_tooltip, draw_related_a
 from .widgets import ExpandingTextEdit
 from .pos_picker import PosPicker
 from .word_paste import handle_word_paste, set_word_field
+from .word_batch import merge_words
 
 
 STUDY_STAGE_COLUMN = 4
@@ -83,6 +84,7 @@ class WordTableModel(QAbstractTableModel):
         self.study_tasks = {} if study else None
         self.study_completed_ids = set()
         self.preview_origin = None
+        self.preview = None
 
     @staticmethod
     def _project_entry(entry, hidden):
@@ -95,6 +97,7 @@ class WordTableModel(QAbstractTableModel):
     def populate(self, entries, revealed):
         self.beginResetModel()
         self.preview_origin = None
+        self.preview = None
         self.rows = [row for entry in entries
                      for row in self._project_entry(entry, entry.id not in revealed)]
         self.endResetModel()
@@ -121,42 +124,17 @@ class WordTableModel(QAbstractTableModel):
         self.dataChanged.emit(self.index(first, 0), self.index(end, self.columnCount() - 1))
         return range(first, end + 1)
 
-    def _replace_projection(self, entry, owner):
-        group = [i for i, row in enumerate(self.rows) if row.entry.id == entry.id]
-        first, last = group[0], group[-1]
-        projected = self._project_entry(entry, self.rows[first].hidden)
-        old_word = [i for i in group if self.rows[i].owner == owner]
-        new_count = sum(row.owner == owner for row in projected)
-        delta = new_count - len(old_word)
-        if delta > 0:
-            self.beginInsertRows(QModelIndex(), old_word[-1] + 1, old_word[-1] + delta)
-        elif delta < 0:
-            self.beginRemoveRows(QModelIndex(), old_word[0] + new_count, old_word[-1])
-        self.rows[first:last + 1] = projected
-        if delta > 0:
-            self.endInsertRows()
-        elif delta < 0:
-            self.endRemoveRows()
-        last = first + len(projected) - 1
-        self.dataChanged.emit(self.index(first, 0), self.index(last, self.columnCount() - 1))
-        return range(first, last + 1)
-
-    def preview_word(self, row, column, word):
+    def preview_words(self, row, column, paste):
         if self.preview_origin is None:
             self.preview_origin = row, column
-        original, _ = self.preview_origin
-        if original.owner == -1:
-            entry = replace(original.entry, text=word.text, phonetic=word.phonetic, senses=word.senses)
-        else:
-            related = list(original.entry.related)
-            related[original.owner] = word
-            entry = replace(original.entry, related=related)
-        return self._replace_projection(entry, original.owner)
+        self.preview = paste.after(self.preview) if self.preview else paste
+        return self.replace_entry(paste.entry)
 
     def restore_word_preview(self):
         row, column = self.preview_origin
         self.preview_origin = None
-        rows = self._replace_projection(row.entry, row.owner)
+        self.preview = None
+        rows = self.replace_entry(row.entry)
         return row, column, rows
 
     def rowCount(self, parent=QModelIndex()):
@@ -229,6 +207,7 @@ class WordTableModel(QAbstractTableModel):
         row = self.rows[index.row()]
         if isinstance(value, RelatedWord) and self.preview_origin is not None:
             row, _ = self.preview_origin
+            value = self.preview.edited(value)
         return self.edit_callback(row, index.column(), value)
 
 
@@ -684,24 +663,37 @@ class WordDelegate(QStyledItemDelegate):
         return word
 
     def _paste_word(self, word):
+        self._paste_words([word])
+
+    def _paste_words(self, words):
         view = self.view
         model = view.model()
         editor = self.editor
         row = self.edit_index.data(Qt.ItemDataRole.UserRole)
         column = self.edit_index.column()
-        moved = row.sense >= len(word.senses)
+        paste = merge_words(row.entry, row.owner, words)
+        if row.owner not in paste.replaced:
+            paste = paste.edited(self.word_snapshot(row))
+        target = TableRow(paste.entry, paste.focus)
+        moved = (row.sense >= len(target.word.senses) or row.owner != paste.focus
+                 or row.owner >= 0 and len(row.entry.senses) != len(paste.entry.senses))
+        phonetic = isinstance(editor, WordNameEditor) and editor.phonetic.hasFocus()
         selected = view.selectionModel().isSelected(QModelIndex(self.edit_index))
         if moved:
             # Detach the editor before Qt removes its row. This is a move
             # within one edit session, so do not signal the window to refresh.
             self.editor, self.edit_index, self.last_editor_field = None, None, None
+            if isinstance(editor, WordNameEditor):
+                editor.panel.hide()
             self.closeEditor.emit(editor, QStyledItemDelegate.EndEditHint.NoHint)
-        rows = model.preview_word(row, column, word)
-        index = view._entry_index(row.entry.id, row.owner, row.sense, column)
+        rows = model.preview_words(row, column, paste)
+        index = view._entry_index(row.entry.id, paste.focus, row.sense, column)
         if moved:
             view.setCurrentIndex(index)
             view.scrollTo(index, QAbstractItemView.ScrollHint.EnsureVisible)
             view.edit(index)
+            if phonetic and isinstance(self.editor, WordNameEditor):
+                self.editor.phonetic.setFocus()
         if selected:
             view._select_group(rows)
         view._resize_projection(rows)
@@ -742,6 +734,7 @@ class WordDelegate(QStyledItemDelegate):
                 editor.panel.hide()
             self.editor, self.edit_index = None, None
             model.preview_origin = None
+            model.preview = None
             self.last_editor_field = None
             if index.isValid():
                 self.view.resizeRowToContents(index.row())
@@ -836,7 +829,7 @@ class WordDelegate(QStyledItemDelegate):
             field, editor = editor, self.editor
             if event.type() == QEvent.Type.KeyPress:
                 if isinstance(field, (QLineEdit, QPlainTextEdit)) and handle_word_paste(
-                        event, self._paste_word, self.view.pasteRejected.emit):
+                        event, self.view.word_clipboard, self._paste_words, self.view.pasteRejected.emit):
                     return True
                 key = event.key()
                 if key == Qt.Key.Key_Escape:

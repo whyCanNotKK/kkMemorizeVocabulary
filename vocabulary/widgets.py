@@ -462,15 +462,18 @@ class WordBlock(QFrame):
     cursorMoved = Signal()
     copyRequested = Signal()
     pasteRejected = Signal(str)
+    pasteRequested = Signal(object, object)
+    undoPasteRequested = Signal(object)
     spellingMoveRequested = Signal(int)
 
-    def __init__(self, text="", senses=None, related=False, parent=None, *, phonetic=""):
+    def __init__(self, text="", senses=None, related=False, parent=None, *, phonetic="", clipboard):
         super().__init__(parent)
         self.setObjectName("wordBlock")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.related = related
         self.rows = []
-        self._paste_undo = None
+        self.word_clipboard = clipboard
+        self.paste_undo = None
         self._keys = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -592,19 +595,15 @@ class WordBlock(QFrame):
                 if not event.isAutoRepeat():
                     self.spellingMoveRequested.emit(-1 if modifiers == Qt.KeyboardModifier.ShiftModifier else 1)
                 return True
-        if (self._paste_undo is not None and event.type() == QEvent.Type.KeyPress
+        if (self.paste_undo is not None and event.type() == QEvent.Type.KeyPress
                 and event.key() == Qt.Key.Key_Escape
                 and event.modifiers() == Qt.KeyboardModifier.NoModifier):
-            word, self._paste_undo = self._paste_undo, None
-            self.replace_content(word, field)
+            self.undoPasteRequested.emit(field)
             return True
-        if handle_word_paste(event, lambda word: self._paste_content(word, field), self.pasteRejected.emit):
+        if handle_word_paste(event, self.word_clipboard,
+                             lambda words: self.pasteRequested.emit(words, field), self.pasteRejected.emit):
             return True
         return super().eventFilter(field, event)
-
-    def _paste_content(self, word, field):
-        self._paste_undo = self.value()
-        self.replace_content(word, field)
 
     def replace_content(self, word, field):
         focus_removed = any(row.translation is field for row in self.rows[len(word.senses):])

@@ -43,6 +43,190 @@ def entry_with_children(repo, *, learned=False):
                                 for name in ("first", "second")], learned=learned))
 
 
+def press_paste(qtbot, field):
+    """Use the existing clipboard without writing a new single-word payload."""
+    field.setFocus()
+    qtbot.keyClick(field, Qt.Key.Key_V, CTRL)
+
+
+def copied(text, translation="new"):
+    return RelatedWord(text, [Sense("n.", translation)], "/new/")
+
+
+def test_batch_mixed_sources_repeat_paste_and_ordinary_copy(window, repo, qtbot):
+    source = entry_with_children(repo)
+    window.refresh()
+    window.table.select_entry(source.id)
+    window.table.setFocus()
+    numeric(qtbot, 2)
+    window.reset_form(source)
+    qtbot.mouseClick(window.blocks[0].rows[0].copy_button, LEFT)
+    label = window.pagination.copied_words
+    assert label.text() == "first · main"
+    window.blocks[1].word.setText(" FIRST ")
+    window.blocks[1].phonetic.setText("/changed/")
+    window.blocks[1].indicator.copyRequested.emit()
+    assert label.text() == "main · FIRST"
+    window.copy_whole_word(RelatedWord())
+    assert label.text() == "main · FIRST"
+    window.reset_form()
+    press_paste(qtbot, window.blocks[0].word)
+    draft = window.form_value()
+    assert draft.text == source.text and draft.senses == source.senses
+    assert draft.related == [RelatedWord("FIRST", source.related[0].senses, "/changed/")]
+    assert label.text() == "main · FIRST"
+    qtbot.keyClick(window.blocks[0].word, Qt.Key.Key_Escape)
+    assert not window.form_value().text and len(window.blocks) == 1
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.form_value() == draft
+    window.blocks[1].phonetic.setText("edited")
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.form_value() == draft
+    window.copy_whole_word(copied("can"))
+    assert label.text() == "main · FIRST · can"
+    clip("ordinary")
+    assert not label.text()
+    window.blocks[0].word.selectAll()
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.blocks[0].word.text() == "ordinary"
+    window.copy_whole_word(copied("pot"))
+    assert label.text() == "pot"
+    window.copy_text("pot")
+    assert not label.text()
+
+
+def test_batch_elision_and_rejected_paste_preserve_queue(window, qtbot):
+    window.resize(860, 640)
+    bar = window.pagination
+    bar.set_page(6, 1700)
+    label = bar.copied_words
+    words = [copied("extraordinarily-long-word-" + str(i)) for i in range(4)]
+    for word in words:
+        window.copy_whole_word(word)
+    qtbot.waitUntil(lambda: bool(label.toolTip()))
+    expected = " · ".join(word.text for word in words)
+    assert label.toolTip() == expected
+    assert label.text().endswith("…")
+    assert label.geometry().left() > bar._slots[-1][0].geometry().right()
+    assert label.geometry().right() < bar.summary_label.geometry().left()
+    assert window.word_clipboard.paste(lambda batch: False)
+    bar.set_page(7, 1700)
+    assert label.toolTip() == expected
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.form_value().related == words[1:]
+    assert label.toolTip() == expected
+    clip("ordinary")
+    assert not label.text() and not label.toolTip()
+
+
+def test_batch_same_as_main_preserves_target_and_newer_copy_on_undo(window, qtbot):
+    original = WordEntry("cup", [Sense("v.", "old")], [copied("lid")])
+    window.reset_form(original)
+    window.copy_whole_word(copied("CUP"))
+    field = window.blocks[1].word
+    press_paste(qtbot, field)
+    assert window.form_value().senses == copied("cup").senses
+    assert window.form_value().related == original.related
+    window.copy_whole_word(copied("pot"))
+    qtbot.keyClick(field, Qt.Key.Key_Escape)
+    assert window.form_value() == original
+    assert window.pagination.copied_words.text() == "CUP · pot"
+    press_paste(qtbot, field)
+    assert window.form_value().senses == copied("cup").senses
+    assert window.form_value().related == [copied("pot")]
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_form_batch_replaces_duplicates_and_undo_from_inserted_word(window, qtbot, empty):
+    original = WordEntry("cup", [Sense("n.", "old")],
+                         [copied("can", "old"), copied("lid"), RelatedWord() if empty else copied("pan"),
+                          copied("jar")])
+    window.reset_form(original)
+    target = window.blocks[3]
+    for word in [copied("CUP"), copied("pot"), copied("CAN")]:
+        window.copy_whole_word(word)
+    press_paste(qtbot, target.phonetic)
+    result = window.form_value()
+    assert result.text == "cup" and result.senses == copied("CUP").senses
+    assert result.phonetic == "/new/"
+    assert result.related == [copied("lid"), copied("pot"), copied("CAN"), copied("jar")]
+    assert window.blocks[2] is target
+    window.blocks[-1].word.setText("unrelated edit")
+    inserted = window.blocks[3].word
+    inserted.setFocus()
+    qtbot.keyClick(inserted, Qt.Key.Key_Escape)
+    original.related[-1].text = "unrelated edit"
+    assert window.form_value() == original
+    assert window.blocks[3] is target
+    assert window.pagination.copied_words.text() == "CUP · pot · CAN"
+
+
+@pytest.mark.parametrize("owner", [-1, 1])
+def test_inline_batch_preview_cancel_and_save(window, repo, qtbot, owner):
+    entry = entry_with_children(repo)
+    window.reveal(entry.id, True)
+    table = window.table
+    original = table._entry_index(entry.id, owner, 1, 3)
+    words = [copied("pot"), copied("FIRST")]
+    if owner >= 0:
+        words.insert(0, copied("MAIN"))
+    for word in words:
+        window.copy_whole_word(word)
+    for cancel in [True, False]:
+        table.setCurrentIndex(original)
+        table.edit(original)
+        press_paste(qtbot, table.delegate.editor)
+        preview = window.model.rows[0].entry
+        assert preview.text == ("pot" if owner == -1 else "main")
+        assert preview.senses == copied("pot").senses
+        assert preview.related == ([copied("FIRST"), entry.related[1]] if owner == -1
+                                   else [copied("pot"), copied("FIRST")])
+        assert window.pagination.copied_words.text() == " · ".join(word.text for word in words)
+        assert repo.get(entry.id) == entry
+        editor = table.delegate.editor
+        assert editor.toPlainText() == "new"
+        if cancel:
+            qtbot.keyClick(editor, Qt.Key.Key_Escape)
+            assert window.model.rows[0].entry == entry
+            assert table.currentIndex() == original
+        else:
+            editor.setPlainText("revised")
+            assert table.delegate.submit()
+            saved = repo.get(entry.id)
+            assert [word.text for word in saved.related] == [word.text for word in preview.related]
+            assert (saved if owner == -1 else saved.related[0]).senses == [Sense("n.", "revised")]
+            assert saved.text == preview.text
+            assert saved.id == entry.id and saved.important == entry.important
+    # The same batch is still available in the other editor after commit.
+    window.reset_form()
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.form_value().text == words[0].text
+    assert window.form_value().senses == words[0].senses
+    assert window.form_value().related == words[1:]
+
+
+def test_inline_batch_rollback_and_retry_keep_full_preview(window, repo, qtbot):
+    entry = entry_with_children(repo)
+    window.reveal(entry.id, True)
+    table = window.table
+    table.edit(table._entry_index(entry.id, 0))
+    for text in ("pot", "can"):
+        window.copy_whole_word(copied(text))
+    press_paste(qtbot, table.delegate.editor)
+    expected = [copied("pot"), copied("can"), entry.related[1]]
+    with repo.connection:
+        repo.connection.execute("""CREATE TRIGGER reject_batch BEFORE INSERT ON related_words
+            WHEN NEW.text = 'can' BEGIN SELECT RAISE(ABORT, 'reject can'); END""")
+    assert not table.delegate.submit()
+    assert repo.get(entry.id) == entry and table.delegate.editor is not None
+    assert window.model.rows[0].entry.related == expected
+    assert window.pagination.copied_words.text() == "pot · can"
+    with repo.connection:
+        repo.connection.execute("DROP TRIGGER reject_batch")
+    assert table.delegate.submit()
+    assert repo.get(entry.id).related == expected
+
+
 def action_point(table, index, action):
     return dict(table.action_rects(table.visualRect(index), index.data(Qt.ItemDataRole.UserRole)))[action].center()
 
@@ -332,7 +516,8 @@ def test_form_escape_restores_only_the_last_paste_per_word(window, repo, qtbot):
     shorter = RelatedWord("shorter", [Sense("n.", "one")])
     paste(qtbot, main.rows[-1].translation, shorter)
     assert main.rows[0].translation.hasFocus()
-    paste(qtbot, child.word, shorter)
+    independent = RelatedWord("independent", [Sense("n.", "one")])
+    paste(qtbot, child.word, independent)
     other.word.setText("other edit")
     pos = main.rows[0].pos
     pos.setFocus()
@@ -341,7 +526,7 @@ def test_form_escape_restores_only_the_last_paste_per_word(window, repo, qtbot):
     main.word.setFocus()
     qtbot.keyClick(main.word, Qt.Key.Key_Escape)
     assert main.value() == before_latest and main.value() != original_main
-    assert child.value() == shorter and other.word.text() == "other edit"
+    assert child.value() == independent and other.word.text() == "other edit"
     qtbot.keyClick(main.word, Qt.Key.Key_Escape)
     assert main.value() == before_latest
     child.word.setFocus()

@@ -1,6 +1,6 @@
 """Bounded page-number navigation, committed only after a successful load."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from .widgets import button
 from .list_query import PAGE_SIZE
@@ -15,6 +15,29 @@ def page_slots(page_number, page_count):
     if page_number >= page_count - 5:
         return [1, None, None, *range(page_count - 7, page_count + 1)]
     return [1, None, None, *range(page_number - 2, page_number + 3), None, None, page_count]
+
+
+class CopiedWordsLabel(QLabel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self._spellings = ''
+
+    def set_spellings(self, text):
+        self._spellings = text
+        self._render()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._render()
+
+    def _render(self):
+        visible = self.fontMetrics().elidedText(
+            self._spellings, Qt.TextElideMode.ElideRight, self.contentsRect().width())
+        self.setText(visible)
+        self.setToolTip(self._spellings if visible != self._spellings else '')
 
 
 class PaginationBar(QWidget):
@@ -50,7 +73,8 @@ class PaginationBar(QWidget):
             slot_layout.addWidget(ellipsis)
             layout.addWidget(slot)
             self._slots.append((slot, control, ellipsis))
-        layout.addStretch(1)
+        self.copied_words = CopiedWordsLabel(self)
+        layout.addWidget(self.copied_words, 1)
         self.loading_label = QLabel('正在加载…', self)
         self.loading_label.setObjectName('muted')
         self.summary_label = QLabel(self)

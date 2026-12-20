@@ -1,30 +1,91 @@
 """Share Ctrl+V recognition between the form and inline text editors."""
+from copy import deepcopy
 import sys
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
 from .domain import ValidationError
-from .word_clipboard import decode
+from .related_links import name
+from .word_clipboard import decode, encode
 
 
-def handle_word_paste(event, apply, reject):
+class WordClipboard(QObject):
+    """Keep a local batch only while the clipboard carries our latest write."""
+
+    changed = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.clipboard = QApplication.clipboard()
+        self._source = None
+        self._content = None
+        self._writing = False
+        self._words = {}
+        self.clipboard.dataChanged.connect(self._source_changed)
+
+    def _source_changed(self):
+        if not self._writing:
+            self._check_source()
+
+    def _check_source(self):
+        if self._source is not None and (self.clipboard.mimeData() is not self._source
+                                         or self.clipboard.text() != self._content):
+            self._source = None
+            self._content = None
+            self._words.clear()
+            self.changed.emit('')
+
+    def copy(self, word):
+        content = encode(word)
+        snapshot = decode(content)
+        self._check_source()
+        # Let Qt own the MIME object. A new copy creates a new object even
+        # when its text equals the previous one.
+        self._writing = True
+        try:
+            self.clipboard.setText(content)
+        finally:
+            self._writing = False
+        if self.clipboard.text() != content:
+            self._check_source()
+            return False
+        self._source = self.clipboard.mimeData()
+        self._content = content
+        key = name(snapshot.text)
+        self._words.pop(key, None)
+        self._words[key] = snapshot
+        self.changed.emit(' · '.join(item.text for item in self._words.values()))
+        return True
+
+    def paste(self, apply):
+        self._check_source()
+        if self._words:
+            # Editors can change senses in place. Keep the batch reusable.
+            apply(deepcopy(list(self._words.values())))
+        else:
+            # Plain v1 data from another instance or an older version.
+            word = decode(self.clipboard.text())
+            if word is None:
+                return False
+            apply([word])
+        return True
+
+
+def handle_word_paste(event, clipboard, apply, reject):
     paste_modifier = (Qt.KeyboardModifier.MetaModifier if sys.platform == "darwin"
                       else Qt.KeyboardModifier.ControlModifier)
     if (event.type() != QEvent.Type.KeyPress or event.key() != Qt.Key.Key_V
             or event.modifiers() != paste_modifier):
         return False
     try:
-        word = decode(QApplication.clipboard().text())
+        if event.isAutoRepeat():
+            return decode(QApplication.clipboard().text()) is not None
+        return clipboard.paste(apply)
     except ValidationError as error:
         if not event.isAutoRepeat():
             reject(str(error))
         return True
-    if word is None:
-        return False
-    if not event.isAutoRepeat():
-        apply(word)
-    return True
 
 
 def set_word_field(field, text):
