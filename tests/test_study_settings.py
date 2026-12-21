@@ -254,7 +254,7 @@ def test_settings_section_order_save_and_reopen(window, repo, qtbot):
     qtbot.addWidget(dialog)
     dialog.show()
     titles = {label.text(): label for label in dialog.findChildren(QLabel)}
-    assert titles['十七天背单词设置'].y() < titles['快捷键设置'].y()
+    assert titles['十七天背单词设置'].y() < titles['快捷复制设置'].y() < titles['快捷键设置'].y()
     assert (dialog.words_per_group.value(), dialog.groups_per_day.value()) == (10, 3)
     dialog.words_per_group.setValue(12)
     assert repo.study_draw_settings() == StudyDrawSettings(12, 3)

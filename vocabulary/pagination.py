@@ -34,10 +34,11 @@ class CopiedWordsLabel(QLabel):
         self._render()
 
     def _render(self):
+        text = f'已复制整词：{self._spellings}' if self._spellings else ''
         visible = self.fontMetrics().elidedText(
-            self._spellings, Qt.TextElideMode.ElideRight, self.contentsRect().width())
+            text, Qt.TextElideMode.ElideRight, self.contentsRect().width())
         self.setText(visible)
-        self.setToolTip(self._spellings if visible != self._spellings else '')
+        self.setToolTip(text if visible != text else '')
 
 
 class PaginationBar(QWidget):

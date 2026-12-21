@@ -15,9 +15,10 @@ class WordClipboard(QObject):
 
     changed = Signal(str)
 
-    def __init__(self, parent):
+    def __init__(self, parent, *, continuous=True):
         super().__init__(parent)
         self.clipboard = QApplication.clipboard()
+        self._continuous = continuous
         self._source = None
         self._content = None
         self._writing = False
@@ -31,14 +32,32 @@ class WordClipboard(QObject):
     def _check_source(self):
         if self._source is not None and (self.clipboard.mimeData() is not self._source
                                          or self.clipboard.text() != self._content):
-            self._source = None
-            self._content = None
-            self._words.clear()
-            self.changed.emit('')
+            self._clear_batch()
+
+    def _clear_batch(self):
+        self._source = None
+        self._content = None
+        self._words.clear()
+        self.changed.emit('')
+
+    @property
+    def has_batch(self):
+        return bool(self._words)
+
+    def clear_copied_words(self):
+        # A queued shortcut must never erase a newer copy from another source.
+        self._check_source()
+        if self._words:
+            self.clipboard.clear()
+            self._check_source()
+
+    def set_continuous(self, enabled):
+        self._continuous = enabled
+        if not enabled:
+            self._clear_batch()
 
     def copy(self, word):
         content = encode(word)
-        snapshot = decode(content)
         self._check_source()
         # Let Qt own the MIME object. A new copy creates a new object even
         # when its text equals the previous one.
@@ -50,6 +69,9 @@ class WordClipboard(QObject):
         if self.clipboard.text() != content:
             self._check_source()
             return False
+        if not self._continuous:
+            return True
+        snapshot = decode(content)
         self._source = self.clipboard.mimeData()
         self._content = content
         key = name(snapshot.text)
@@ -64,7 +86,7 @@ class WordClipboard(QObject):
             # Editors can change senses in place. Keep the batch reusable.
             apply(deepcopy(list(self._words.values())))
         else:
-            # Plain v1 data from another instance or an older version.
+            # Single-word mode and copies from other instances use the v1 text.
             word = decode(self.clipboard.text())
             if word is None:
                 return False

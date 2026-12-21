@@ -210,6 +210,23 @@ def test_native_copy_digits_are_scoped_and_dispatched_once(window, qtbot, native
     assert window.filter_name == "pending"
 
 
+def test_native_clear_copied_words_preserves_new_clipboard_content(window, qtbot, native):
+    bridge, _ = native
+    window.search_box.setFocus()
+    bridge.refresh()
+    bridge.dispatch_key(0xA2, True)
+    for replaced in (False, True):
+        window.copy_whole_word(RelatedWord("pot", [Sense("n.", "锅")]))
+        assert bridge.dispatch_key(ord("Q"), True)
+        assert bridge.dispatch_key(ord("Q"), False)
+        if replaced:
+            QApplication.clipboard().setText("ordinary")
+        qtbot.wait(20)
+        assert QApplication.clipboard().text() == ("ordinary" if replaced else "")
+        assert not window.pagination.copied_words.text()
+    bridge.dispatch_key(0xA2, False)
+
+
 def test_native_visibility_shortcut_fires_once_and_follows_remapping(window, qtbot, native):
     bridge, api = native
     window.blocks[0].word.setFocus()

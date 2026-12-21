@@ -4,13 +4,15 @@ import json
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent, QKeyEvent, QTextDocument
-from PySide6.QtWidgets import QApplication, QToolTip
+from PySide6.QtWidgets import QApplication, QLabel, QToolTip
 
 from vocabulary.domain import DEFAULT_SHORTCUTS, RelatedWord, Sense, ValidationError, WordEntry
 from vocabulary.learning import StudyContext
 from vocabulary.shortcuts import RESERVED_DIGITS, SettingsDialog
 from vocabulary.storage import Repository
+from vocabulary.study_transfer import parse_study_backup, serialize_study_backup
 from vocabulary.theme import copy_word_tooltip
+from vocabulary.transfer import parse_entries, serialize_entries
 from vocabulary.word_clipboard import FORMAT, decode, encode
 
 
@@ -53,6 +55,137 @@ def copied(text, translation="new"):
     return RelatedWord(text, [Sense("n.", translation)], "/new/")
 
 
+def test_continuous_copy_preference_is_local(repo):
+    entry_with_children(repo)
+    assert repo.continuous_copy_enabled()
+    words = serialize_entries(repo.list_entries())
+    study = serialize_study_backup(repo.study_backup())
+    revision = repo.content_revision
+    repo.set_continuous_copy_enabled(False)
+    assert repo.content_revision == revision
+    assert serialize_entries(repo.list_entries()) == words
+    assert serialize_study_backup(repo.study_backup()) == study
+    repo.import_entries(parse_entries(words))
+    repo.replace_study_progress(parse_study_backup(study))
+    reopened = Repository(repo.path)
+    try:
+        assert not reopened.continuous_copy_enabled()
+    finally:
+        reopened.close()
+
+
+def test_continuous_copy_switch_clears_batch_and_keeps_single_paste(window, repo, qtbot, monkeypatch):
+    entry = entry_with_children(repo)
+    window.reveal(entry.id, True)
+    label = window.pagination.copied_words
+    window.copy_whole_word(copied("pot"))
+    window.copy_whole_word(copied("can"))
+    assert label.text() == "已复制整词：pot · can"
+
+    def toggle(dialog):
+        assert dialog.continuous_copy_toggle.isChecked() == repo.continuous_copy_enabled()
+        dialog.continuous_copy_toggle.click()
+        return 0
+
+    monkeypatch.setattr(SettingsDialog, "exec", toggle)
+    window.open_settings()
+    assert not repo.continuous_copy_enabled()
+    assert not label.text()
+    press_paste(qtbot, window.blocks[0].word)
+    assert window.form_value().text == "can" and not window.form_value().related
+    window.copy_whole_word(copied("pan"))
+    window.copy_whole_word(copied("lid"))
+    qtbot.keyClick(window.blocks[0].word, Qt.Key.Key_Q, CTRL)
+    assert not label.text()
+    table = window.table
+    index = table._entry_index(entry.id, 0, 0, 3)
+    table.setCurrentIndex(index)
+    table.edit(index)
+    press_paste(qtbot, table.delegate.editor)
+    assert window.model.rows[0].entry.related == [copied("lid"), entry.related[1]]
+    table.delegate.cancel()
+    window.open_settings()
+    assert repo.continuous_copy_enabled()
+    window.copy_whole_word(copied("cup"))
+    window.copy_whole_word(copied("pot"))
+    assert label.text() == "已复制整词：cup · pot"
+
+
+def test_clear_copied_words_removes_last_payload_but_preserves_other_copies(window, qtbot):
+    field = window.blocks[0].word
+    field.setText("draft")
+    field.setFocus()
+    window.copy_whole_word(copied("pot"))
+    window.copy_whole_word(copied("can"))
+    qtbot.keyClick(field, Qt.Key.Key_Q, CTRL)
+    assert field.hasFocus() and not window.pagination.copied_words.text()
+    assert not clip()
+    press_paste(qtbot, field)
+    assert field.text() == "draft" and len(window.blocks) == 1
+    window.copy_whole_word(copied("cup"))
+    assert window.pagination.copied_words.text() == "已复制整词：cup"
+    for content in (encode(copied("cup")), "ordinary"):
+        clip(content)
+        qtbot.keyClick(field, Qt.Key.Key_Q, CTRL)
+        assert clip() == content
+
+
+def test_clear_copied_words_remap_updates_hint_and_binding(window, repo, qtbot):
+    dialog = SettingsDialog(window.shortcuts, window)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    action = "clear_copied_words"
+    assert list(dialog.editors)[-1] == action
+    assert any(label.text() == "清空已复制整词" for label in dialog.findChildren(QLabel))
+    hint = "已复制单词会在页码右边看到。\n{}或普通复制其他内容会清空当前复制。"
+    assert dialog.copy_hint.text() == hint.format("Ctrl+Q")
+    dialog.buttons[action].click()
+    qtbot.keyClick(dialog.editors[action], Qt.Key.Key_Q, Qt.KeyboardModifier.AltModifier)
+    assert dialog.copy_hint.text() == hint.format("Alt+Q")
+    assert repo.shortcuts()[action] == "Alt+Q"
+    dialog.close()
+    window.activateWindow()
+    window.table.setFocus()
+    qtbot.waitUntil(window.table.hasFocus)
+    window.copy_whole_word(copied("pot"))
+    qtbot.keyClick(window.table, Qt.Key.Key_Q, CTRL)
+    assert window.pagination.copied_words.text() == "已复制整词：pot"
+    qtbot.keyClick(window.table, Qt.Key.Key_Q, Qt.KeyboardModifier.AltModifier)
+    assert not window.pagination.copied_words.text()
+    dialog.restore_button.click()
+    assert dialog.copy_hint.text() == hint.format("Ctrl+Q")
+    assert dialog.editors[action].text() == "Ctrl+Q"
+
+
+def test_clear_copied_words_upgrade_preserves_existing_ctrl_q(repo):
+    with repo.connection:
+        repo.connection.execute("DELETE FROM settings WHERE key='clear_copied_words'")
+    repo.write_shortcuts({"save": "Ctrl+Q"})
+    reopened = Repository(repo.path)
+    try:
+        assert reopened.shortcuts()["save"] == "Ctrl+Q"
+        assert reopened.shortcuts()["clear_copied_words"] == "Ctrl+Shift+Q"
+    finally:
+        reopened.close()
+
+
+def test_continuous_copy_save_failure_keeps_batch(window, repo, monkeypatch):
+    window.copy_whole_word(copied("pot"))
+    window.copy_whole_word(copied("can"))
+    repo.connection.execute("""CREATE TRIGGER reject_copy BEFORE INSERT ON settings
+        WHEN NEW.key='copy.continuous' BEGIN SELECT RAISE(ABORT, 'failed'); END""")
+
+    def interact(dialog):
+        dialog.continuous_copy_toggle.click()
+        assert dialog.continuous_copy_toggle.isChecked()
+        return 0
+
+    monkeypatch.setattr(SettingsDialog, "exec", interact)
+    window.open_settings()
+    assert repo.continuous_copy_enabled()
+    assert window.pagination.copied_words.text() == "已复制整词：pot · can"
+
+
 def test_batch_mixed_sources_repeat_paste_and_ordinary_copy(window, repo, qtbot):
     source = entry_with_children(repo)
     window.refresh()
@@ -62,19 +195,19 @@ def test_batch_mixed_sources_repeat_paste_and_ordinary_copy(window, repo, qtbot)
     window.reset_form(source)
     qtbot.mouseClick(window.blocks[0].rows[0].copy_button, LEFT)
     label = window.pagination.copied_words
-    assert label.text() == "first · main"
+    assert label.text() == "已复制整词：first · main"
     window.blocks[1].word.setText(" FIRST ")
     window.blocks[1].phonetic.setText("/changed/")
     window.blocks[1].indicator.copyRequested.emit()
-    assert label.text() == "main · FIRST"
+    assert label.text() == "已复制整词：main · FIRST"
     window.copy_whole_word(RelatedWord())
-    assert label.text() == "main · FIRST"
+    assert label.text() == "已复制整词：main · FIRST"
     window.reset_form()
     press_paste(qtbot, window.blocks[0].word)
     draft = window.form_value()
     assert draft.text == source.text and draft.senses == source.senses
     assert draft.related == [RelatedWord("FIRST", source.related[0].senses, "/changed/")]
-    assert label.text() == "main · FIRST"
+    assert label.text() == "已复制整词：main · FIRST"
     qtbot.keyClick(window.blocks[0].word, Qt.Key.Key_Escape)
     assert not window.form_value().text and len(window.blocks) == 1
     press_paste(qtbot, window.blocks[0].word)
@@ -83,14 +216,14 @@ def test_batch_mixed_sources_repeat_paste_and_ordinary_copy(window, repo, qtbot)
     press_paste(qtbot, window.blocks[0].word)
     assert window.form_value() == draft
     window.copy_whole_word(copied("can"))
-    assert label.text() == "main · FIRST · can"
+    assert label.text() == "已复制整词：main · FIRST · can"
     clip("ordinary")
     assert not label.text()
     window.blocks[0].word.selectAll()
     press_paste(qtbot, window.blocks[0].word)
     assert window.blocks[0].word.text() == "ordinary"
     window.copy_whole_word(copied("pot"))
-    assert label.text() == "pot"
+    assert label.text() == "已复制整词：pot"
     window.copy_text("pot")
     assert not label.text()
 
@@ -104,7 +237,7 @@ def test_batch_elision_and_rejected_paste_preserve_queue(window, qtbot):
     for word in words:
         window.copy_whole_word(word)
     qtbot.waitUntil(lambda: bool(label.toolTip()))
-    expected = " · ".join(word.text for word in words)
+    expected = "已复制整词：" + " · ".join(word.text for word in words)
     assert label.toolTip() == expected
     assert label.text().endswith("…")
     assert label.geometry().left() > bar._slots[-1][0].geometry().right()
@@ -130,7 +263,7 @@ def test_batch_same_as_main_preserves_target_and_newer_copy_on_undo(window, qtbo
     window.copy_whole_word(copied("pot"))
     qtbot.keyClick(field, Qt.Key.Key_Escape)
     assert window.form_value() == original
-    assert window.pagination.copied_words.text() == "CUP · pot"
+    assert window.pagination.copied_words.text() == "已复制整词：CUP · pot"
     press_paste(qtbot, field)
     assert window.form_value().senses == copied("cup").senses
     assert window.form_value().related == [copied("pot")]
@@ -158,7 +291,7 @@ def test_form_batch_replaces_duplicates_and_undo_from_inserted_word(window, qtbo
     original.related[-1].text = "unrelated edit"
     assert window.form_value() == original
     assert window.blocks[3] is target
-    assert window.pagination.copied_words.text() == "CUP · pot · CAN"
+    assert window.pagination.copied_words.text() == "已复制整词：CUP · pot · CAN"
 
 
 @pytest.mark.parametrize("owner", [-1, 1])
@@ -181,7 +314,7 @@ def test_inline_batch_preview_cancel_and_save(window, repo, qtbot, owner):
         assert preview.senses == copied("pot").senses
         assert preview.related == ([copied("FIRST"), entry.related[1]] if owner == -1
                                    else [copied("pot"), copied("FIRST")])
-        assert window.pagination.copied_words.text() == " · ".join(word.text for word in words)
+        assert window.pagination.copied_words.text() == "已复制整词：" + " · ".join(word.text for word in words)
         assert repo.get(entry.id) == entry
         editor = table.delegate.editor
         assert editor.toPlainText() == "new"
@@ -220,7 +353,7 @@ def test_inline_batch_rollback_and_retry_keep_full_preview(window, repo, qtbot):
     assert not table.delegate.submit()
     assert repo.get(entry.id) == entry and table.delegate.editor is not None
     assert window.model.rows[0].entry.related == expected
-    assert window.pagination.copied_words.text() == "pot · can"
+    assert window.pagination.copied_words.text() == "已复制整词：pot · can"
     with repo.connection:
         repo.connection.execute("DROP TRIGGER reject_batch")
     assert table.delegate.submit()

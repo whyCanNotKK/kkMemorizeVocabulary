@@ -237,6 +237,16 @@ def add_settings_separator(layout):
     layout.addWidget(separator)
 
 
+def settings_toggle():
+    toggle = button('', quiet=True)
+    toggle.setAutoDefault(False)
+    toggle.setCheckable(True)
+    toggle.setFixedSize(28, 30)
+    toggle.setIconSize(QSize(24, 24))
+    toggle.setStyleSheet('padding: 0px;')
+    return toggle
+
+
 class StudyStageCombo(QComboBox):
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -247,6 +257,7 @@ class StudyStageCombo(QComboBox):
 
 class SettingsDialog(QDialog):
     spellingVisibilityChanged = Signal(object)
+    continuousCopyChanged = Signal(bool)
 
     def __init__(self, manager, parent=None, *, clear_content=None, set_study_new_words=None):
         super().__init__(parent)
@@ -303,12 +314,7 @@ class SettingsDialog(QDialog):
             row.addWidget(editor)
         row.addWidget(QLabel("个新单词"))
         row.addStretch()
-        self.new_words_toggle = button('', quiet=True)
-        self.new_words_toggle.setAutoDefault(False)
-        self.new_words_toggle.setCheckable(True)
-        self.new_words_toggle.setFixedSize(28, 30)
-        self.new_words_toggle.setIconSize(QSize(24, 24))
-        self.new_words_toggle.setStyleSheet('padding: 0px;')
+        self.new_words_toggle = settings_toggle()
         self.update_new_words_toggle()
         self.new_words_toggle.clicked.connect(self.toggle_new_words)
         row.addWidget(self.new_words_toggle)
@@ -319,12 +325,7 @@ class SettingsDialog(QDialog):
         spelling_row = QHBoxLayout()
         spelling_row.addWidget(QLabel('拼写时隐藏单词：全部'))
         spelling_row.addStretch()
-        self.hide_word_toggle = button('', quiet=True)
-        self.hide_word_toggle.setAutoDefault(False)
-        self.hide_word_toggle.setCheckable(True)
-        self.hide_word_toggle.setFixedSize(28, 30)
-        self.hide_word_toggle.setIconSize(QSize(24, 24))
-        self.hide_word_toggle.setStyleSheet('padding: 0px;')
+        self.hide_word_toggle = settings_toggle()
         self.hide_word_toggle.clicked.connect(self.toggle_hide_word)
         spelling_row.addWidget(self.hide_word_toggle)
         spelling_options.addLayout(spelling_row)
@@ -357,12 +358,7 @@ class SettingsDialog(QDialog):
                 child_row.addWidget(self.hide_stage)
                 child_row.addWidget(QLabel('天后的单词'))
             child_row.addStretch()
-            toggle = button('', quiet=True)
-            toggle.setAutoDefault(False)
-            toggle.setCheckable(True)
-            toggle.setFixedSize(28, 30)
-            toggle.setIconSize(QSize(24, 24))
-            toggle.setStyleSheet('padding: 0px;')
+            toggle = settings_toggle()
             toggle.setAccessibleName(label)
             toggle.clicked.connect(lambda enabled, key=key: self.toggle_hide_condition(key, enabled))
             self.hide_condition_toggles[key] = toggle
@@ -372,6 +368,27 @@ class SettingsDialog(QDialog):
         self.hide_stage.currentIndexChanged.connect(self.change_hide_stage)
         self.words_per_group.valueChanged.connect(self.save_study_settings)
         self.groups_per_day.valueChanged.connect(self.save_study_settings)
+        add_settings_separator(layout)
+        copy_title = QLabel('快捷复制设置')
+        copy_title.setObjectName('title')
+        layout.addWidget(copy_title)
+        copy_options = QVBoxLayout()
+        copy_options.setSpacing(4)
+        copy_row = QHBoxLayout()
+        copy_label = QLabel('开启连续整词复制(用于同时复制粘贴多个关联词)')
+        copy_row.addWidget(copy_label)
+        copy_row.addStretch()
+        self.continuous_copy_toggle = settings_toggle()
+        self.continuous_copy_toggle.setAccessibleName(copy_label.text())
+        self.update_continuous_copy_toggle(manager.repository.continuous_copy_enabled())
+        self.continuous_copy_toggle.clicked.connect(self.toggle_continuous_copy)
+        copy_row.addWidget(self.continuous_copy_toggle)
+        copy_options.addLayout(copy_row)
+        self.copy_hint = QLabel()
+        self.copy_hint.setObjectName('muted')
+        self.copy_hint.setWordWrap(True)
+        copy_options.addWidget(self.copy_hint)
+        layout.addLayout(copy_options)
         add_settings_separator(layout)
         title = QLabel("快捷键设置")
         title.setObjectName("title")
@@ -393,7 +410,6 @@ class SettingsDialog(QDialog):
             name.setFixedWidth(126)
             editor = ShortcutRecorder()
             editor.setMinimumWidth(80)
-            editor.setText(manager.labels()[key])
             editor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             editor.captured.connect(lambda value, key=key: self.capture(key, value))
             editor.cancelled.connect(self.cancel_recording)
@@ -430,12 +446,28 @@ class SettingsDialog(QDialog):
         layout.addLayout(cleanup_row)
         self.resize(407, min(480, self.screen().availableGeometry().height() - 80))
         manager.changed.connect(self.refresh)
+        self.refresh()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFocus()
         self.installEventFilter(self)
         for widget in self.findChildren(QWidget):
             widget.installEventFilter(self)
         self.toast = FloatingNotice(self)
+
+    def update_continuous_copy_toggle(self, enabled):
+        self.continuous_copy_toggle.setChecked(enabled)
+        self.continuous_copy_toggle.setIcon(icon('study_new_on' if enabled else 'study_new_off'))
+
+    def toggle_continuous_copy(self, enabled):
+        self.toast.dismiss()
+        try:
+            self.manager.repository.set_continuous_copy_enabled(enabled)
+        except Exception as error:
+            self.update_continuous_copy_toggle(not enabled)
+            self.toast.show_message(str(error), self.continuous_copy_toggle)
+        else:
+            self.update_continuous_copy_toggle(enabled)
+            self.continuousCopyChanged.emit(enabled)
 
     def update_new_words_toggle(self):
         enabled = self.manager.repository.study_new_words_enabled()
@@ -579,7 +611,9 @@ class SettingsDialog(QDialog):
         self._saved_study_settings = settings
 
     def refresh(self):
-        for key, text in self.manager.labels().items():
+        labels = self.manager.labels()
+        self.copy_hint.setText(f"已复制单词会在页码右边看到。\n{labels['clear_copied_words']}或普通复制其他内容会清空当前复制。")
+        for key, text in labels.items():
             self.editors[key].setText(text)
 
     def record(self, key):

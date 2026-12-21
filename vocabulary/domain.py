@@ -17,6 +17,7 @@ DEFAULT_SHORTCUTS = {
     "switch_focus_region": "Ctrl+Tab",
     "toggle_study_timer": "Ctrl+P",
     "navigate_up": "Ctrl+W", "navigate_down": "Ctrl+S",
+    "clear_copied_words": "Ctrl+Q",
 }
 SHORTCUT_LABELS = {
     "add_related": "新增关联词", "remove_related": "删除关联词",
@@ -28,6 +29,7 @@ SHORTCUT_LABELS = {
     "switch_focus_region": "切换焦点区域",
     "toggle_study_timer": "开始/暂停背单词",
     "navigate_up": "快捷换行 · ↑", "navigate_down": "快捷换行 · ↓",
+    "clear_copied_words": "清空已复制整词",
 }
 
 

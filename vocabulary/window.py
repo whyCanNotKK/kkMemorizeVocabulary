@@ -144,7 +144,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.table.editDeferred.connect(self.defer_list_edit)
         list_layout.addWidget(self.table, 1)
         self.pagination = PaginationBar()
-        self.word_clipboard = WordClipboard(self)
+        self.word_clipboard = WordClipboard(self, continuous=repository.continuous_copy_enabled())
         self.word_clipboard.changed.connect(self.pagination.copied_words.set_spellings)
         self.list_loading_label = self.pagination.loading_label
         self.pagination.pageRequested.connect(self.change_page)
@@ -266,6 +266,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         callbacks["focus_search"] = self.focus_search
         callbacks['switch_focus_region'] = self.switch_focus_region
         callbacks['toggle_study_timer'] = self.study_page.timer_button.click
+        callbacks['clear_copied_words'] = self.word_clipboard.clear_copied_words
         fixed = {"important": ("F1",)}
         for number, key in enumerate(self.filter_buttons, 1):
             action = f"tab_{key}"
@@ -283,6 +284,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         scoped = {"focus_search": self.can_focus_search}
         scoped['switch_focus_region'] = self.can_switch_focus_region
         scoped['toggle_study_timer'] = self.can_toggle_study_timer
+        scoped['clear_copied_words'] = lambda focus: (
+            self.word_clipboard.has_batch and self.can_use_region_shortcuts(focus))
         scoped['save'] = self.can_save_from_focus
         for action, step in (('navigate_up', -1), ('navigate_down', 1)):
             callbacks[action] = lambda step=step: self.navigate_vertical(step)
@@ -1332,6 +1335,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             dialog = SettingsDialog(self.shortcuts, self, clear_content=self.clear_content,
                                     set_study_new_words=self.set_study_new_words)
             dialog.spellingVisibilityChanged.connect(self.study_page.set_spelling_settings)
+            dialog.continuousCopyChanged.connect(self.word_clipboard.set_continuous)
             dialog.exec()
             self.apply_list_page_size(dialog._saved_page_size)
             dialog.deleteLater()

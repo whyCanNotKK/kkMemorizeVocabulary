@@ -687,6 +687,15 @@ class Repository:
             self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('list.page_size',?)",
                                     (str(value),))
 
+    def continuous_copy_enabled(self) -> bool:
+        row = self.connection.execute("SELECT value FROM settings WHERE key='copy.continuous'").fetchone()
+        return row is None or row[0] == '1'
+
+    def set_continuous_copy_enabled(self, enabled: bool):
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('copy.continuous',?)",
+                                    ('1' if enabled else '0',))
+
     def study_draw_settings(self) -> StudyDrawSettings:
         values = dict(self.connection.execute("""SELECT key,value FROM settings
             WHERE key IN ('study17.words_per_group','study17.groups_per_day')"""))
