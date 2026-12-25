@@ -4,7 +4,7 @@ import json
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent, QKeyEvent, QTextDocument
-from PySide6.QtWidgets import QApplication, QLabel, QToolTip
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QToolTip
 
 from vocabulary.domain import DEFAULT_SHORTCUTS, RelatedWord, Sense, ValidationError, WordEntry
 from vocabulary.learning import StudyContext
@@ -53,6 +53,129 @@ def press_paste(qtbot, field):
 
 def copied(text, translation="new"):
     return RelatedWord(text, [Sense("n.", translation)], "/new/")
+
+
+def spelling_point(label, part):
+    text = label.text()
+    metrics = label.fontMetrics()
+    left = (label.width() - metrics.horizontalAdvance(text)) // 2
+    x = left + metrics.horizontalAdvance(text[:text.index(part)]) + metrics.horizontalAdvance(part) // 2
+    return QPoint(x, label.height() // 2)
+
+
+def test_copied_word_hover_highlights_only_the_deletion_target(window, qtbot):
+    window.resize(860, 640)
+    label = window.pagination.copied_words
+    for spelling in ("first", "tea cup", "last"):
+        window.copy_whole_word(copied(spelling))
+    QApplication.processEvents()  # Let the empty label resize to the text height.
+
+    def snapshot():
+        return label.grab().toImage().scaled(label.size())
+
+    def sample(image, part):
+        center = spelling_point(label, part)
+        return image.copy(center.x() - 5, center.y() - 8, 10, 16)
+
+    qtbot.mouseMove(label, pos=spelling_point(label, "已复制整词："))
+    plain = snapshot()
+    qtbot.mouseMove(label, pos=spelling_point(label, "cup"))
+    hovered = snapshot()
+    for part in ("tea", "cup"):
+        background = sample(hovered, part).pixelColor(5, 1)
+        assert background.red() > 2 * max(background.green(), background.blue())
+    word_rect, _ = label.target_at(spelling_point(label, "cup"))
+    for x in (word_rect.left() - 2, word_rect.right() + 2):
+        padding = QPoint(x, word_rect.center().y())
+        assert hovered.pixelColor(padding).name() == label.HOVER_COLOR
+        assert label.target_at(padding) is None
+    separator = spelling_point(label, " · ")
+    assert hovered.pixelColor(separator) == plain.pixelColor(separator)
+    for part in ("first", "last"):
+        assert sample(hovered, part) == sample(plain, part)
+    qtbot.mouseMove(label, pos=separator)
+    assert snapshot() == plain
+    point = spelling_point(label, "last")
+    qtbot.mouseMove(label, pos=point)
+    assert sample(snapshot(), "last") != sample(plain, "last")
+    qtbot.mouseMove(window.pagination, pos=QPoint(label.x() + point.x(), 1))
+    assert snapshot() == plain
+    qtbot.mouseMove(label, pos=point)
+    qtbot.mouseClick(label, LEFT, pos=point)
+    after_delete = snapshot()
+    qtbot.mouseMove(label, pos=spelling_point(label, "已复制整词："))
+    assert snapshot() == after_delete
+
+
+def test_remove_copied_word_updates_paste_and_preserves_draft(window, qtbot):
+    window.resize(860, 640)
+    label = window.pagination.copied_words
+    field = window.blocks[0].word
+    field.setFocus()
+    words = [copied("pot"), copied("tea · cup"), copied("can")]
+    for word in words:
+        window.copy_whole_word(word)
+    point = spelling_point(label, "cup")
+    qtbot.mouseMove(label, pos=point)
+    assert label.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    QApplication.sendEvent(label, QHelpEvent(QEvent.Type.ToolTip, point, label.mapToGlobal(point)))
+    assert QToolTip.text() == "删除"
+    for part in ("已复制整词：", " · "):
+        qtbot.mouseClick(label, LEFT, pos=spelling_point(label, part))
+    qtbot.mouseClick(label, RIGHT, pos=point)
+    qtbot.mousePress(label, LEFT, pos=point)
+    qtbot.mouseRelease(label, LEFT, pos=spelling_point(label, "pot"))
+    assert label.text() == "已复制整词：pot · tea · cup · can"
+    qtbot.mouseClick(label, LEFT, pos=point)
+    assert field.hasFocus() and label.text() == "已复制整词：pot · can"
+    assert decode(clip()) == words[-1]
+    press_paste(qtbot, field)
+    draft = window.form_value()
+    assert draft.text == "pot" and draft.related == [words[-1]]
+    qtbot.mouseClick(label, LEFT, pos=spelling_point(label, "can"))
+    assert label.text() == "已复制整词：pot" and decode(clip()) == words[0]
+    qtbot.mouseClick(label, LEFT, pos=spelling_point(label, "pot"))
+    assert not label.text() and not clip() and not window.word_clipboard.has_batch
+    assert window.form_value() == draft
+
+
+def test_remove_copied_word_during_inline_edit_and_external_copy(window, repo, qtbot):
+    entry = entry_with_children(repo)
+    window.reveal(entry.id, True)
+    table = window.table
+    table.edit(table._entry_index(entry.id, 0))
+    editor = table.delegate.editor
+    editor.setText("draft")
+    label = window.pagination.copied_words
+    for spelling in ("pot", "can"):
+        window.copy_whole_word(copied(spelling))
+    qtbot.mouseClick(label, LEFT, pos=spelling_point(label, "pot"))
+    assert label.text() == "已复制整词：can"
+    assert editor.hasFocus() and editor.text() == "draft" and repo.get(entry.id) == entry
+    point = spelling_point(label, "can")
+    qtbot.mousePress(label, LEFT, pos=point)
+    clip("newer copy")
+    qtbot.mouseRelease(label, LEFT, pos=point)
+    assert clip() == "newer copy" and not label.text()
+
+
+def test_remove_hidden_copied_word_from_ellipsis(window, qtbot):
+    window.resize(860, 640)
+    label = window.pagination.copied_words
+    label.setFixedWidth(240)
+    for spelling in ("first", "long" * 60, "last"):
+        window.copy_whole_word(copied(spelling))
+    assert label.text().endswith("…") and "last" not in label.text()
+    qtbot.mouseClick(label, LEFT, pos=spelling_point(label, "…"))
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu) and menu.toolTipsVisible()
+    action = menu.actions()[-1]
+    assert action.text() == "last" and action.toolTip() == "删除"
+    point = menu.actionGeometry(action).intersected(menu.rect()).center()
+    qtbot.mouseMove(menu, pos=point)
+    qtbot.mouseClick(menu, LEFT, pos=point)
+    assert "last" not in label.toolTip()
+    assert decode(clip()) == copied("long" * 60)
 
 
 def test_continuous_copy_preference_is_local(repo):

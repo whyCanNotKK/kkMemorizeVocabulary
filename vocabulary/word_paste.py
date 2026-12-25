@@ -13,7 +13,7 @@ from .word_clipboard import decode, encode
 class WordClipboard(QObject):
     """Keep a local batch only while the clipboard carries our latest write."""
 
-    changed = Signal(str)
+    changed = Signal(list)
 
     def __init__(self, parent, *, continuous=True):
         super().__init__(parent)
@@ -38,7 +38,10 @@ class WordClipboard(QObject):
         self._source = None
         self._content = None
         self._words.clear()
-        self.changed.emit('')
+        self._notify()
+
+    def _notify(self):
+        self.changed.emit([item.text for item in self._words.values()])
 
     @property
     def has_batch(self):
@@ -51,14 +54,29 @@ class WordClipboard(QObject):
             self.clipboard.clear()
             self._check_source()
 
+    def remove_word(self, spelling):
+        self._check_source()
+        key = name(spelling)
+        if key not in self._words:
+            return
+        if len(self._words) == 1:
+            self.clear_copied_words()
+            return
+        # Only the tail is also stored as a single word on the system clipboard.
+        keys = reversed(self._words)
+        if next(keys) == key:
+            previous = self._words[next(keys)]
+            if not self._write(encode(previous)):
+                return
+        del self._words[key]
+        self._notify()
+
     def set_continuous(self, enabled):
         self._continuous = enabled
         if not enabled:
             self._clear_batch()
 
-    def copy(self, word):
-        content = encode(word)
-        self._check_source()
+    def _write(self, content):
         # Let Qt own the MIME object. A new copy creates a new object even
         # when its text equals the previous one.
         self._writing = True
@@ -69,15 +87,23 @@ class WordClipboard(QObject):
         if self.clipboard.text() != content:
             self._check_source()
             return False
+        if self._continuous:
+            self._source = self.clipboard.mimeData()
+            self._content = content
+        return True
+
+    def copy(self, word):
+        content = encode(word)
+        self._check_source()
+        if not self._write(content):
+            return False
         if not self._continuous:
             return True
         snapshot = decode(content)
-        self._source = self.clipboard.mimeData()
-        self._content = content
         key = name(snapshot.text)
         self._words.pop(key, None)
         self._words[key] = snapshot
-        self.changed.emit(' · '.join(item.text for item in self._words.values()))
+        self._notify()
         return True
 
     def paste(self, apply):

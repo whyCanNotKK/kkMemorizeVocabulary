@@ -1,6 +1,7 @@
 """Bounded page-number navigation, committed only after a successful load."""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtCore import QEvent, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSizePolicy, QToolTip, QWidget
 
 from .widgets import button
 from .list_query import PAGE_SIZE
@@ -18,27 +19,145 @@ def page_slots(page_number, page_count):
 
 
 class CopiedWordsLabel(QLabel):
+    removeRequested = Signal(str)
+    PREFIX = '已复制整词：'
+    SEPARATOR = ' · '
+    REMOVE_HINT = '删除'
+    HOVER_COLOR = '#aa343c'
+
     def __init__(self, parent):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self._spellings = ''
+        self.setMouseTracking(True)
+        self._spellings = []
+        self._targets = []
+        self._hovered = None
+        self._pressed = None
+        self._menu = QMenu(self)
+        self._menu.setToolTipsVisible(True)
+        self._menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._menu.setStyleSheet('QMenu { background: #252e39; border: 1px solid #536476;'
+                                 ' menu-scrollable: 1; }'
+                                 'QMenu::item { padding: 5px 12px; }'
+                                 f'QMenu::item:selected {{ background: {self.HOVER_COLOR}; }}')
+        self._menu.triggered.connect(lambda action: self.removeRequested.emit(action.data()))
 
-    def set_spellings(self, text):
-        self._spellings = text
+    def set_spellings(self, spellings):
+        self._menu.hide()
+        self._spellings = spellings
         self._render()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._render()
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._render()
+
     def _render(self):
-        text = f'已复制整词：{self._spellings}' if self._spellings else ''
-        visible = self.fontMetrics().elidedText(
-            text, Qt.TextElideMode.ElideRight, self.contentsRect().width())
+        self._pressed = None
+        self._targets.clear()
+        if self.underMouse():
+            QToolTip.hideText()
+        text = self.PREFIX + self.SEPARATOR.join(self._spellings) if self._spellings else ''
+        area = self.contentsRect()
+        metrics = QFontMetricsF(self.font())
+        visible = metrics.elidedText(text, Qt.TextElideMode.ElideRight, area.width())
         self.setText(visible)
         self.setToolTip(text if visible != text else '')
+        if not visible:
+            self._set_hover(None)
+            return
+
+        # Measure the centered, visible line. A spelling may itself contain " · ".
+        left = area.x() + (area.width() - metrics.horizontalAdvance(visible)) / 2
+        height = self.fontMetrics().height()
+        top = area.y() + (area.height() - height) // 2
+
+        def add_target(start, end, spelling):
+            x = round(left + metrics.horizontalAdvance(visible[:start]))
+            right = round(left + metrics.horizontalAdvance(visible[:end]))
+            self._targets.append((QRect(x, top, right - x, height), spelling))
+
+        limit = len(visible)
+        if visible != text:
+            limit -= 1
+            add_target(limit, len(visible), '')  # The ellipsis opens the full list.
+        start = len(self.PREFIX)
+        for spelling in self._spellings:
+            if start >= limit:
+                break
+            end = start + len(spelling)
+            add_target(start, min(end, limit), spelling)
+            start = end + len(self.SEPARATOR)
+        self._set_hover(self.target_at(self.mapFromGlobal(QCursor.pos())) if self.underMouse() else None)
+
+    def target_at(self, point):
+        return next((target for target in self._targets if target[0].contains(point)), None)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip:
+            target = self.target_at(event.pos())
+            if target:
+                rect, word = target
+                hint = self.REMOVE_HINT if word else self.toolTip()
+                QToolTip.showText(event.globalPos(), hint, self, rect, self.toolTipDuration())
+                return True
+        return super().event(event)
+
+    def _set_hover(self, target):
+        if target == self._hovered:
+            return
+        self._hovered = target
+        if target:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        self._set_hover(self.target_at(event.position().toPoint()))
+
+    def leaveEvent(self, event):
+        self._set_hover(None)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        if self._hovered:
+            rect, word = self._hovered
+            if word:
+                with QPainter(self) as painter:
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(self.HOVER_COLOR))
+                    painter.drawRoundedRect(rect.adjusted(-3, -2, 3, 2), 3, 3)
+        super().paintEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = self.target_at(event.position().toPoint())
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        target, self._pressed = self._pressed, None
+        if not target or target != self.target_at(event.position().toPoint()):
+            return
+        QToolTip.hideText()
+        _, word = target
+        if word:
+            self.removeRequested.emit(word)
+        else:
+            self._menu.clear()
+            for spelling in self._spellings:
+                action = self._menu.addAction(spelling.replace('&', '&&'))
+                action.setData(spelling)
+                action.setToolTip(self.REMOVE_HINT)
+            self._menu.popup(event.globalPosition().toPoint())
 
 
 class PaginationBar(QWidget):

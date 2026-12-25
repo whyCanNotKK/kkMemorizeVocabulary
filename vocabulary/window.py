@@ -146,6 +146,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.pagination = PaginationBar()
         self.word_clipboard = WordClipboard(self, continuous=repository.continuous_copy_enabled())
         self.word_clipboard.changed.connect(self.pagination.copied_words.set_spellings)
+        self.pagination.copied_words.removeRequested.connect(self.word_clipboard.remove_word)
         self.list_loading_label = self.pagination.loading_label
         self.pagination.pageRequested.connect(self.change_page)
         list_layout.addWidget(self.pagination)

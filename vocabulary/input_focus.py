@@ -238,6 +238,8 @@ class InputFocusPolicy(QObject):
             self._move_to_end(self._input(new))
 
     def _background_hit(self, source, point):
+        if source is self.window.pagination.copied_words:
+            return source.target_at(point) is None
         # The form context handles its own passive clicks and drag controls.
         panel = getattr(self.window, 'editor_panel', None)
         if panel is not None and (source is panel or panel.isAncestorOf(source)):
