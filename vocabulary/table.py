@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QToolTip,
 )
 
+from .shortcut_keys import CTRL_KEY, CTRL_LABEL, DELETE_LABEL, function_hint, key_modifiers
 from .domain import POS_OPTIONS, RelatedWord, WordEntry
 from .drag_reorder import ANIMATION_MS, drag_target, drag_scroll_delta, group_positions, projected_drag_point
 from .review_navigation import navigation_step
@@ -24,7 +25,7 @@ from .table_header import WordTableHeader
 from .word_name_editor import WordNameEditor
 from .theme import (ACCENT, GOLD, MUTED, TEXT, copy_word_tooltip, draw_related_arrow,
                     draw_symbol, mouse_action_hint, related_drag_tooltip, reveal_tooltip,
-                    study_mark_tooltip, tooltip_lines)
+                    speech_tooltip, study_mark_tooltip, tooltip_lines)
 from .widgets import ExpandingTextEdit
 from .pos_picker import PosPicker
 from .word_paste import handle_word_paste, set_word_field
@@ -38,7 +39,8 @@ CELL_REMOVED = object()
 
 
 def learned_action_label(learned):
-    return '标记为"待记" · F4' if learned else '标记为"记下" · F4'
+    label = '标记为"待记"' if learned else '标记为"记下"'
+    return f"{label} · {function_hint('F4')}"
 
 
 @dataclass
@@ -168,8 +170,8 @@ class WordTableModel(QAbstractTableModel):
             if column == 0 and role == Qt.ItemDataRole.ToolTipRole:
                 return None
             if column == self.action_column and role == Qt.ItemDataRole.AccessibleTextRole:
-                return ("复制单词完整内容" if row.entry.id in self.study_completed_ids
-                        else "复制单词完整内容；记下")
+                return ("朗读主词；复制单词完整内容" if row.entry.id in self.study_completed_ids
+                        else "朗读主词；复制单词完整内容；记下")
         if role == Qt.ItemDataRole.UserRole:
             return row
         if role == Qt.ItemDataRole.ToolTipRole and column in (1, 2, 3):
@@ -185,9 +187,11 @@ class WordTableModel(QAbstractTableModel):
                 return "重点" if row.entry.important else "非重点"
             if row.hidden and column == 2:
                 return "答案已隐藏，点击灰色遮罩查看词性、翻译和关联词"
-            if column == self.action_column and row.first:
+            if column == self.action_column and row.sense == 0:
+                if not row.first:
+                    return "朗读关联词"
                 learned = learned_action_label(row.entry.learned)
-                return f"复制单词完整内容；{EDIT_WORD_LABEL}；{learned}；删除单词"
+                return f"朗读主词；复制单词完整内容；{EDIT_WORD_LABEL}；{learned}；删除单词"
         return None
 
     def flags(self, index):
@@ -427,7 +431,7 @@ class WordDelegate(QStyledItemDelegate):
         elif column == 0 and row.first:
             draw_symbol(painter, "star", QRectF(rect.center().x() - 8, rect.top() + 10, 16, 16),
                         GOLD if row.entry.important else "#596371")
-        elif column == self.view.action_column and row.first:
+        elif column == self.view.action_column and row.sense == 0:
             for action, target in self.view.action_rects(option.rect, row):
                 if action == "drag" and not self.view.reorder_enabled:
                     color = "#46505c"
@@ -870,12 +874,13 @@ class WordTable(QTableView):
     DEFAULT_WORD_WIDTH = 206
     MIN_WORD_WIDTH = 34
     MIN_TRANSLATION_WIDTH = 80
-    DEFAULT_ACTION_WIDTHS = {(False, True): 188, (False, False): 154, (True, False): 88}
+    DEFAULT_ACTION_WIDTHS = {(False, True): 222, (True, False): 122}
 
     editPreparationRequested = Signal(int, int)
     editDeferred = Signal(object)
     copyRequested = Signal(str)
     wholeWordCopyRequested = Signal(object)
+    speakRequested = Signal(str)
     pasteRejected = Signal(str)
     revealRequested = Signal(int, bool)
     actionRequested = Signal(int, str)
@@ -971,6 +976,7 @@ class WordTable(QTableView):
         self.shuffle_button.setToolTip("随机排列全部待记单词")
         self.shuffle_button.setAccessibleName("随机排列全部待记单词")
         self.edit_word_shortcut = ""
+        self.speak_shortcut = ""
         self.important_shortcut = ""
         self.shuffle_button.clicked.connect(self.shuffleRequested)
         self._layout_shuffle_button()
@@ -1162,7 +1168,7 @@ class WordTable(QTableView):
 
     def set_page_state(self, page, searching, shuffle_count):
         self.study_mode = page == "study17"
-        self.show_drag_handle = page not in {"all", "study17"}
+        self.show_drag_handle = not self.study_mode
         self.reorder_enabled = self.show_drag_handle and not searching
         self.search_active = searching
         mode = (self.study_mode, self.show_drag_handle)
@@ -1490,15 +1496,36 @@ class WordTable(QTableView):
     def action_rects(self, rect, row=None):
         if row is None:
             row = self.indexAt(rect.center()).data(Qt.ItemDataRole.UserRole)
-        completed = self.study_mode and row is not None and row.entry.id in self.model().study_completed_ids
-        if self.study_mode:
-            names = ("copy",) if completed else ("copy", "study")
+        if row is not None and row.sense != 0:
+            return []
+        first_slot = 0
+        if row is not None and not row.first:
+            names = ("speak",)
+            first_slot = int(self.show_drag_handle)
+        elif self.study_mode:
+            completed = row is not None and row.entry.id in self.model().study_completed_ids
+            names = ("speak", "copy") if completed else ("speak", "copy", "study")
         else:
-            names = ("copy", "edit", "learned", "trash")
+            names = ("speak", "copy", "edit", "learned", "trash")
             if self.show_drag_handle:
                 names = ("drag", *names)
         return [(name, QRect(rect.left() + 5 + i * 34, rect.top() + 2, 32, min(32, rect.height() - 4)))
-                for i, name in enumerate(names)]
+                for i, name in enumerate(names, first_slot)]
+
+    def speech_row(self):
+        if self.delegate.editor is not None:
+            return self.delegate.edit_index.data(Qt.ItemDataRole.UserRole)
+        index = self.currentIndex()
+        if self.selectionModel().isSelected(index):
+            return index.data(Qt.ItemDataRole.UserRole)
+
+    def speak_word(self, row):
+        self.speakRequested.emit(self.delegate.word_snapshot(row).text)
+
+    def speak_selected_word(self, owner):
+        row = self.speech_row()
+        if row is not None and -1 <= owner < len(row.entry.related):
+            self.speak_word(TableRow(row.entry, owner))
 
     def copy_selected_word(self, number):
         index = self.currentIndex()
@@ -1524,8 +1551,7 @@ class WordTable(QTableView):
             return True
         column = index.column()
         if column == self.action_column:
-            return not row.first or not any(rect.contains(point) for _, rect in
-                                            self.action_rects(self.visualRect(index), row))
+            return self.action_at(point) is None
         return column == 0 or (column == 1 and row.sense > 0)
 
     def mousePressEvent(self, event):
@@ -1561,9 +1587,12 @@ class WordTable(QTableView):
         if index.isValid() and event.button() == Qt.MouseButton.LeftButton:
             row = index.data(Qt.ItemDataRole.UserRole)
             column = index.column()
-            actions = (self.action_rects(self.visualRect(index), row)
-                       if column == self.action_column and row.first else ())
-            if any(action == "copy" and rect.contains(event.position().toPoint()) for action, rect in actions):
+            action = self.action_at(event.position().toPoint())
+            if action == "speak":
+                self.speak_word(row)
+                event.accept()
+                return
+            if action == "copy":
                 self._copy_word_by_mouse(row)
                 event.accept()
                 return
@@ -1622,19 +1651,18 @@ class WordTable(QTableView):
                 self.actionRequested.emit(row.entry.id, "important")
                 event.accept()
                 return
-            for action, rect in actions:
-                if rect.contains(event.position().toPoint()):
-                    if action == "drag":
-                        if self.reorder_enabled:
-                            self.setCurrentIndex(index)
-                            self.setFocus()
-                            self._drag_candidate = (row.entry.id, event.position().toPoint())
-                            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
-                    else:
-                        self.actionRequested.emit(row.entry.id, action)
-                    event.accept()
-                    return
-            if not row.hidden and column == 3 and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if action:
+                if action == "drag":
+                    if self.reorder_enabled:
+                        self.setCurrentIndex(index)
+                        self.setFocus()
+                        self._drag_candidate = (row.entry.id, event.position().toPoint())
+                        self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                else:
+                    self.actionRequested.emit(row.entry.id, action)
+                event.accept()
+                return
+            if not row.hidden and column == 3 and event.modifiers() & CTRL_KEY:
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
                 self.set_entry_revealed(row.entry.id, False)
                 event.accept()
@@ -1647,13 +1675,12 @@ class WordTable(QTableView):
                 self._copy_press = (QPersistentModelIndex(index), event.position().toPoint())
         super().mousePressEvent(event)
 
-    def cancelable_action_at(self, point):
-        """Whether this press may open a cancellable destructive/edit action."""
+    def action_at(self, point):
         index = self.indexAt(point)
-        row = index.data(Qt.ItemDataRole.UserRole)
-        return (row is not None and index.column() == self.action_column
-                and any(action in ('trash', 'edit') and rect.contains(point)
-                        for action, rect in self.action_rects(self.visualRect(index), row)))
+        if index.column() == self.action_column:
+            row = index.data(Qt.ItemDataRole.UserRole)
+            return next((action for action, rect in self.action_rects(self.visualRect(index), row)
+                         if rect.contains(point)), None)
 
     def _reveal_mask(self, index, point):
         if not self.delegate.mask_hit(index, point):
@@ -1677,10 +1704,16 @@ class WordTable(QTableView):
     def _begin_drag(self, point):
         self.reset_study_input()
         entry_id, origin = self._drag_candidate
+        rows = self.model().rows
+        entry = next((row.entry for row in rows if row.entry.id == entry_id), None)
+        if entry is None:
+            self.cancel_drag()
+            return
         self._drag_groups = []
         self._drag_static = []
-        for number, row in enumerate(self.model().rows):
-            if ((self._sense_drag and (row.entry.id != entry_id or row.owner != self._sense_drag[1]))
+        for number, row in enumerate(rows):
+            if (row.entry.learned != entry.learned
+                    or (self._sense_drag and (row.entry.id != entry_id or row.owner != self._sense_drag[1]))
                     or (self._related_drag and (row.entry.id != entry_id or row.owner < 0))):
                 self._drag_static.append([row.entry.id, number, number, self.rowHeight(number)])
                 continue
@@ -1691,6 +1724,9 @@ class WordTable(QTableView):
                 self._drag_groups.append([row.owner if self._related_drag else row.entry.id, number, number, 0])
             self._drag_groups[-1][2] = number
             self._drag_groups[-1][3] += self.rowHeight(number)
+        if len(self._drag_groups) < 2:
+            self.cancel_drag()
+            return
         source_key = (self._sense_drag[2] if self._sense_drag else
                       (self._related_drag[1] if self._related_drag else entry_id))
         self._drag_source = next(i for i, group in enumerate(self._drag_groups) if group[0] == source_key)
@@ -1698,8 +1734,7 @@ class WordTable(QTableView):
         top = self.rowViewportPosition(self._drag_groups[self._drag_source][1])
         self._drag_grab_offset = origin.y() - top
         self._drag_point = point
-        self._drag_base = (self.rowViewportPosition(self._drag_groups[0][1]) + self.verticalScrollBar().value()
-                           if self._related_drag or self._sense_drag else 0)
+        self._drag_base = self.rowViewportPosition(self._drag_groups[0][1]) + self.verticalScrollBar().value()
         self._drag_positions = group_positions(self._drag_groups, self._drag_base)
         self._drag_active = True
         self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -1801,7 +1836,10 @@ class WordTable(QTableView):
                 elif related:
                     self.relatedMoveRequested.emit(entry_id, related[1], target)
                 else:
-                    self.moveRequested.emit(entry_id, target)
+                    # The controller expects a page index, excluding extra definition and related rows.
+                    first_row = self._drag_groups[0][1]
+                    offset = sum(row.first for row in self.model().rows[:first_row])
+                    self.moveRequested.emit(entry_id, offset + target)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1821,10 +1859,10 @@ class WordTable(QTableView):
         if (self.hasFocus() and self.delegate.editor is None
                 and self.state() != QAbstractItemView.State.EditingState):
             key = event.key()
-            modifiers = event.modifiers()
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Delete):
+            modifiers = key_modifiers(key, event.modifiers())
+            if key == Qt.Key.Key_Delete:
                 modifiers &= ~Qt.KeyboardModifier.KeypadModifier
-            if (event.modifiers() == Qt.KeyboardModifier.ControlModifier
+            if (modifiers == CTRL_KEY
                     and key in (Qt.Key.Key_Up, Qt.Key.Key_Down)):
                 action = (QAbstractSlider.SliderAction.SliderSingleStepSub if key == Qt.Key.Key_Up
                           else QAbstractSlider.SliderAction.SliderSingleStepAdd)
@@ -2046,7 +2084,7 @@ class WordTable(QTableView):
                 self._paint_drag_group(painter, group, self._drag_positions[group[0]] - scroll, columns)
         source = self._drag_groups[self._drag_source]
         top = self._drag_point.y() - self._drag_grab_offset
-        if self._related_drag or self._sense_drag:
+        if self._drag_static or self._related_drag or self._sense_drag:
             base = self._drag_base - scroll
             top = max(base, min(top, base + sum(g[3] for g in self._drag_groups) - source[3]))
         self._paint_drag_group(painter, source, top, columns)
@@ -2063,7 +2101,7 @@ class WordTable(QTableView):
             if row.entry.id == self._just_revealed[0] and time.monotonic() - self._just_revealed[1] < 0.5:
                 event.accept()
                 return
-            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if event.modifiers() & CTRL_KEY:
                 event.accept()
                 return
             if self.model().flags(index) & Qt.ItemFlag.ItemIsEditable:
@@ -2104,18 +2142,19 @@ class WordTable(QTableView):
                 text = ""
                 if self.related_handle_hit(index, event.pos()):
                     text = related_drag_tooltip()
-                elif index.column() == self.action_column and row.first:
-                    labels = {"copy": copy_word_tooltip(),
+                elif index.column() == self.action_column and row.sense == 0:
+                    labels = {"speak": speech_tooltip(row.owner, self.speak_shortcut),
+                              "copy": copy_word_tooltip(),
                               "learned": learned_action_label(row.entry.learned),
                               "study": study_mark_tooltip(row.hidden),
                               "edit": EDIT_WORD_LABEL + (f" · {self.edit_word_shortcut}" if self.edit_word_shortcut else ""),
-                              "trash": "删除单词 · Del",
+                              "trash": f"删除单词 · {DELETE_LABEL}",
                               "drag": "按住拖动改变单词排序" if self.reorder_enabled else "搜索时不可调整排序"}
                     for name, rect in self.action_rects(self.visualRect(index), row):
                         if rect.contains(event.pos()):
                             text = labels[name]
                 elif index.column() == 0 and row.first:
-                    important_label = "取消重点 · F1" if row.entry.important else "设置为重点 · F1"
+                    important_label = ("取消重点" if row.entry.important else "设置为重点") + " · " + function_hint("F1")
                     if self.important_shortcut:
                         important_label += f" · {self.important_shortcut}"
                     text = ('' if self.study_mode else
@@ -2138,9 +2177,9 @@ class WordTable(QTableView):
                 elif index.column() == 3 and not row.hidden:
                     lines = ([mouse_action_hint("复制", "left")]
                              if self.delegate.copy_hit(index, event.pos()) else [])
-                    lines.append(mouse_action_hint("编辑", "right", "F2"))
+                    lines.append(mouse_action_hint("编辑", "right", function_hint("F2")))
                     if not self.search_active:
-                        lines.append(mouse_action_hint("隐藏释义", "left", "空格", modifier="Ctrl"))
+                        lines.append(mouse_action_hint("隐藏释义", "left", "空格", modifier=CTRL_LABEL))
                     text = tooltip_lines(*lines)
                 else:
                     text = index.data(Qt.ItemDataRole.ToolTipRole) or ""

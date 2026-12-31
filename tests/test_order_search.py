@@ -336,7 +336,7 @@ def test_search_all_fields_and_filtered_export(window, repo, qtbot, tmp_path, mo
     assert not visible(window) and window.search_box.text() == query
     assert not window.table.shuffle_button.isVisible()
     window.set_filter("all")
-    assert visible(window) == [entry.text] and not window.table.show_drag_handle
+    assert visible(window) == [entry.text] and not window.table.reorder_enabled
     window.set_filter("pending")
     window.search_box.setText("   ")
     assert visible(window) == ["record", "other"] and window.table.reorder_enabled
@@ -525,6 +525,73 @@ def test_search_hides_eye_and_does_not_change_normal_visibility(window, repo):
 def drag_handle(table, row):
     rect = table.visualRect(table.model().index(row, 4))
     return dict(table.action_rects(rect))["drag"].center()
+
+
+@pytest.mark.parametrize("learned", [False, True])
+def test_all_drag_stays_in_category_and_updates_cached_tab(window, repo, qtbot, learned):
+    entries = [repo.save(word(text, learned=text in "cd")) for text in "abcd"]
+    repo.save(replace(entries[0], related=[RelatedWord("child", [Sense("n.", "child")])]))
+    window.set_filter("pending")
+    window.set_filter("learned")
+    window.set_filter("all")
+    window.reveal(entries[0].id, True)
+    table = window.table
+    # The extra row above the boundary must not count as another main word.
+    source, target, outside = (4, 3, 2) if learned else (0, 2, 3)
+    origin = drag_handle(table, source)
+    destination = drag_handle(table, target)
+    across = drag_handle(table, outside)
+    qtbot.mousePress(table.viewport(), Qt.MouseButton.LeftButton, pos=origin)
+    qtbot.mouseMove(table.viewport(), destination, delay=20)
+    assert table._drag_active
+    assert [g[0] for g in table._drag_groups] == [e.id for e in entries if e.learned == learned]
+    qtbot.mouseMove(table.viewport(), across, delay=20)
+    assert table._drag_target == (0 if learned else 1)
+    assert not table.grab().isNull()
+    qtbot.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=across)
+    expected = list("abdc" if learned else "bacd")
+    assert visible(window) == expected
+    assert window.revealed == {entries[0].id}
+    assert [(e.text, e.learned) for e in repo.list_entries()] == [(t, t in "cd") for t in expected]
+    window.set_filter("pending")
+    assert visible(window) == expected[:2]
+    window.set_filter("learned")
+    assert visible(window) == expected[2:]
+
+
+def test_all_drag_cannot_move_singleton_or_write_across_categories(window, repo, qtbot, monkeypatch):
+    pending = repo.save(word("a"))
+    learned = repo.save(word("b", learned=True))
+    window.set_filter("all")
+    table = window.table
+    monkeypatch.setattr(repo, "move_entry", lambda *args: pytest.fail("cross-category write"))
+    origin, destination = drag_handle(table, 0), drag_handle(table, 1)
+    qtbot.mousePress(table.viewport(), Qt.MouseButton.LeftButton, pos=origin)
+    qtbot.mouseMove(table.viewport(), destination, delay=20)
+    assert not table._drag_active
+    qtbot.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=destination)
+    window.move_word(pending.id, 1)
+    window.move_word(learned.id, 0)
+    assert visible(window) == ["a", "b"]
+
+
+@pytest.mark.parametrize("pending_count,source,page_target,category_target", [
+    (3, 6, 0, 2),  # Page two contains l2 through l6.
+    (7, 2, 2, 0),  # Page two contains p5, p6, l0, l1, l2.
+])
+def test_all_second_page_moves_learned_by_category_position(
+        window, repo, pending_count, source, page_target, category_target):
+    pending = [repo.save(word(f"p{i}")) for i in range(pending_count)]
+    learned = [repo.save(word(f"l{i}", learned=True)) for i in range(7)]
+    window.apply_list_page_size(5)
+    window.set_filter("all")
+    window.change_page(2)
+    window.move_word(learned[source].id, page_target)
+    learned.insert(category_target, learned.pop(source))
+    assert visible(window) == [e.text for e in (pending + learned)[5:10]]
+    assert [e.id for e in repo.list_entries()] == [e.id for e in pending + learned]
+    window.set_filter("learned")
+    assert visible(window) == [e.text for e in learned[:5]]
 
 
 def test_group_drag_preview_then_one_commit(window, repo, qtbot):

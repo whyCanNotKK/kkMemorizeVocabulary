@@ -599,6 +599,21 @@ def test_failed_page_request_preserves_committed_page_highlight(make_window, rep
     assert window.pagination.page_buttons[2].isEnabled()
 
 
+@pytest.mark.parametrize("refreshing", [False, True])
+def test_form_edit_reveals_last_hidden_word_without_changing_eye(make_window, repo, qtbot, refreshing):
+    entry = repo.save(WordEntry("apple", [Sense("n.", "fruit")]))
+    window = make_window()
+    window.list_action(entry.id, "edit")
+    window.blocks[0].rows[0].translation.setPlainText("updated")
+    if refreshing:
+        window.refresh()
+    qtbot.mouseClick(window.save_button, Qt.MouseButton.LeftButton)
+    settled(qtbot, window)
+    assert window.revealed == {entry.id}
+    assert not window.model.rows[0].hidden
+    assert window.global_hidden
+
+
 def test_form_reorder_tracks_duplicate_senses_by_original_widgets(make_window, repo, qtbot):
     entry = repo.save(WordEntry("apple", [Sense("n.", "same"), Sense("n.", "same"), Sense("v.", "last")]))
     window = make_window()

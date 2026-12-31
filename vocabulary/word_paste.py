@@ -1,6 +1,5 @@
-"""Share Ctrl+V recognition between the form and inline text editors."""
+"""Share platform paste recognition between the form and inline text editors."""
 from copy import deepcopy
-import sys
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
@@ -121,10 +120,9 @@ class WordClipboard(QObject):
 
 
 def handle_word_paste(event, clipboard, apply, reject):
-    paste_modifier = (Qt.KeyboardModifier.MetaModifier if sys.platform == "darwin"
-                      else Qt.KeyboardModifier.ControlModifier)
+    # Qt ControlModifier is Command on macOS, matching standard text paste.
     if (event.type() != QEvent.Type.KeyPress or event.key() != Qt.Key.Key_V
-            or event.modifiers() != paste_modifier):
+            or event.modifiers() != Qt.KeyboardModifier.ControlModifier):
         return False
     try:
         if event.isAutoRepeat():

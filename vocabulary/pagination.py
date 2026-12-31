@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSizePolicy, QToolTip, QWidget
 
 from .widgets import button
+from .shortcut_keys import CTRL_LABEL
 from .list_query import PAGE_SIZE
 
 
@@ -182,8 +183,8 @@ class PaginationBar(QWidget):
             control = button('', slot)
             control.setObjectName('pageNumber')
             control.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-            control.setToolTip('Ctrl+←/→')
-            slot.setToolTip('Ctrl+←/→')
+            control.setToolTip(f'{CTRL_LABEL}+←/→')
+            slot.setToolTip(f'{CTRL_LABEL}+←/→')
             control.clicked.connect(lambda checked=False, control=control: self._request(control.property('page')))
             ellipsis = QLabel('...', slot)
             ellipsis.setAlignment(Qt.AlignmentFlag.AlignCenter)

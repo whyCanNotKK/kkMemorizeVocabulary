@@ -241,14 +241,14 @@ def test_visibility_shortcut_settings_remap_and_restore(page, window, qtbot):
     dialog = SettingsDialog(window.shortcuts, window)
     qtbot.addWidget(dialog)
     dialog.record("toggle_visibility")
-    dialog.capture("toggle_visibility", "Alt+E")
-    assert dialog.editors["toggle_visibility"].text() == "Alt+E"
-    assert window.global_hide_button.toolTip() == "显示/隐藏 本页释义 · Alt+E"
+    dialog.capture("toggle_visibility", "Alt+D")
+    assert dialog.editors["toggle_visibility"].text() == "Alt+D"
+    assert window.global_hide_button.toolTip() == "显示/隐藏 本页释义 · Alt+D"
     window.shortcuts.set_suspended(False)
     window.setFocus()
     qtbot.keyClick(window, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
     assert all(row.hidden for row in table.model().rows)
-    qtbot.keyClick(window, Qt.Key.Key_E, Qt.KeyboardModifier.AltModifier)
+    qtbot.keyClick(window, Qt.Key.Key_D, Qt.KeyboardModifier.AltModifier)
     assert all(not row.hidden for row in table.model().rows)
     dialog.restore()
     assert window.global_hide_button.toolTip() == "显示/隐藏 本页释义 · Ctrl+O"

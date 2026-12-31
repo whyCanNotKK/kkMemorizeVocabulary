@@ -8,7 +8,7 @@ import json
 import random
 import sqlite3
 
-from .domain import (CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, DuplicateWord, RelatedWord, Sense, ValidationError,
+from .domain import (CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, MACOS, DuplicateWord, RelatedWord, Sense, ValidationError,
                      WordContentValidationError, WordEntry, clean_entry, clean_word_content,
                      same_entry_content, shortcut_candidates)
 from .transfer import ImportConflict, ImportResult
@@ -62,6 +62,17 @@ class Repository:
         self.max_learned_sort_order = maxima.get(1, 0)
         with self.connection:
             configured = self.shortcuts()
+            if MACOS and self.connection.execute(
+                    "INSERT OR IGNORE INTO settings(key,value) VALUES ('shortcuts.mac_command_option','1')"
+            ).rowcount:
+                self._upgrade_mac_shortcuts(configured)
+            # Do this once so users can explicitly rebind to the old default later.
+            if not self.connection.execute("SELECT 1 FROM settings WHERE key='speech.alt_j'").fetchone():
+                self.connection.execute("INSERT OR IGNORE INTO settings(key,value) VALUES ('speech.alt_j','1')")
+                default = DEFAULT_SHORTCUTS['speak']
+                if configured.get('speak') in ('Ctrl+R', 'Meta+R') and default not in configured.values():
+                    self.connection.execute("UPDATE settings SET value=? WHERE key='speak'", (default,))
+                    configured['speak'] = default
             # Retire the old visibility default when adding configurable navigation.
             if ('navigate_down' not in configured
                     and configured.get('toggle_visibility') in ('Ctrl+S', 'Ctrl+Shift+S', 'Meta+Shift+S')):
@@ -84,6 +95,28 @@ class Repository:
                 value = next(candidate for candidate in shortcut_candidates(default) if candidate not in used)
                 self.connection.execute("INSERT INTO settings(key,value) VALUES (?,?)", (action, value))
                 used.add(value)
+        row = self.connection.execute("SELECT value FROM settings WHERE key='study17.auto_speak'").fetchone()
+        self._auto_speak = row is None or row[0] == '1'
+
+    def _upgrade_mac_shortcuts(self, configured):
+        # Earlier builds used two different sets of defaults. Match by action as well as key.
+        previous = {"add_related": "Meta+N", "add_sense": "Meta+J", "remove_sense": "Meta+K",
+                    "save": "Meta+Return", "important": "Meta+I", "toggle_visibility": "Meta+O",
+                    "edit_selected": "Meta+E", "focus_search": "Meta+F"}
+        if self.connection.execute("SELECT 1 FROM settings WHERE key='shortcuts.mac_control_command'").fetchone():
+            previous.update(toggle_study_timer="Meta+P", speak="Ctrl+J")
+        else:
+            previous.update(switch_focus_region="Ctrl+Tab", navigate_up="Ctrl+W",
+                            navigate_down="Ctrl+S", clear_copied_words="Ctrl+Q")
+        # Release old defaults together so the old speech key can become Add Sense.
+        changed = [action for action, old in previous.items() if configured.get(action) == old]
+        used = {value for action, value in configured.items() if action not in changed}
+        for action in changed:
+            default = DEFAULT_SHORTCUTS[action]
+            value = next(key for key in shortcut_candidates(default) if key not in used)
+            self.connection.execute("UPDATE settings SET value=? WHERE key=?", (value, action))
+            configured[action] = value
+            used.add(value)
 
     def close(self):
         self.connection.close()
@@ -686,6 +719,15 @@ class Repository:
         with self.connection:
             self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('list.page_size',?)",
                                     (str(value),))
+
+    def study_auto_speak_enabled(self) -> bool:
+        return self._auto_speak
+
+    def set_study_auto_speak_enabled(self, enabled: bool):
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('study17.auto_speak',?)",
+                                    (str(int(enabled)),))
+        self._auto_speak = enabled
 
     def continuous_copy_enabled(self) -> bool:
         row = self.connection.execute("SELECT value FROM settings WHERE key='copy.continuous'").fetchone()

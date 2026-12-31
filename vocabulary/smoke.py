@@ -9,6 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from .shortcuts import SettingsDialog
+from .shortcut_keys import CTRL_KEY
 from .import_dialog import ImportConflictDialog
 from .transfer import read_entries, serialize_entries, write_entries
 
@@ -96,7 +97,7 @@ def run_smoke(app, window, directory: Path):
             block.rows[0].pos.setFocus()
             QTest.keyClick(block.rows[0].pos, Qt.Key.Key_1)
             block.rows[0].translation.setPlainText("意外发现美好事物的能力\n机缘巧合")
-            QTest.keyClick(block.rows[0].translation, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+            QTest.keyClick(block.rows[0].translation, Qt.Key.Key_N, CTRL_KEY)
             QTest.qWait(30)
             child = window.blocks[-1]
             assert window.remove_related_button.isVisible()
@@ -111,7 +112,7 @@ def run_smoke(app, window, directory: Path):
             child.word.setText("serenity")
             child.rows[0].pos.set_pos("n.")
             child.rows[0].translation.setPlainText("平静；安宁")
-            QTest.keyClick(child.rows[0].translation, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+            QTest.keyClick(child.rows[0].translation, Qt.Key.Key_Return, CTRL_KEY)
             QTest.qWait(30)
             _settle_lists(window)
             saved = repo.list_entries()[0]
@@ -165,7 +166,7 @@ def run_smoke(app, window, directory: Path):
         report["checks"].append("centered_full_pos_popup_and_immediate_save")
         index = window.model.index(0, 3)
         QTest.mouseClick(window.table.viewport(), Qt.MouseButton.LeftButton,
-                         Qt.KeyboardModifier.ControlModifier, window.table.visualRect(index).center())
+                         CTRL_KEY, window.table.visualRect(index).center())
         assert window.model.rowCount() == 1 and window.model.rows[0].hidden
         report["checks"].append("single_mask_and_group_hide")
         QTest.qWait(30)
@@ -183,7 +184,7 @@ def run_smoke(app, window, directory: Path):
                                      "focused": target.hasFocus()}
         assert top >= 0 and top + target.height() <= window.form_scroll.viewport().height()
         window.grab().save(str(directory / "form-editing.png"))
-        assert "Ctrl+J" in child.rows[0].add_button.toolTip()
+        assert window.shortcuts.labels()["add_sense"] in child.rows[0].add_button.toolTip()
         assert not child.rows[0].add_button.text()
         report["checks"].append("definition_icon_hints")
         window.reset_form()

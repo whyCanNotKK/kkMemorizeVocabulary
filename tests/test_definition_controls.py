@@ -145,8 +145,8 @@ def test_definition_shortcuts_target_focused_row_and_update_tooltips(window, qtb
     inserted = block.rows[1]
     qtbot.keyClick(inserted.pos, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
     assert block.rows == [first, last]
-    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+J", remove_sense="Alt+K"))
-    assert all(row.add_button.toolTip() == "新增释义 · Alt+J" for row in block.rows)
+    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+H", remove_sense="Alt+K"))
+    assert all(row.add_button.toolTip() == "新增释义 · Alt+H" for row in block.rows)
     assert all(row.remove_button.toolTip() == "删除释义 · Alt+K" for row in block.rows)
 
 

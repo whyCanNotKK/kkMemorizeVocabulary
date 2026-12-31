@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .domain import SHORTCUT_LABELS, DuplicateWord, RelatedWord, ValidationError, WordContentValidationError, WordEntry
+from .shortcut_keys import NAV_LABEL, display_shortcut, function_hint, section_hint
+from .domain import (RELATED_SPEECH_KEYS, SHORTCUT_LABELS, DuplicateWord, RelatedWord,
+                     ValidationError, WordContentValidationError, WordEntry)
 from .busy_overlay import BusyOverlay
 from .list_controller import ListControllerMixin
 from .list_sync import CommittedChange, LocationMap
@@ -27,6 +29,7 @@ from .form_reorder import FormReorderDrag
 from .drag_reorder import move_layout_item
 from .form_focus import FormFocusContext
 from .shortcuts import SettingsDialog, ShortcutManager
+from .speech import EnglishSpeech
 from .table import CELL_REMOVED, WordTable, WordTableModel
 from .review_navigation import ReviewKeyRouter
 from .study_page import StudyPage
@@ -156,7 +159,9 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.study_page.table.delegate.contentRemoved.connect(self.inline_content_removed)
         self.study_page.table.editPreparationRequested.connect(self.prepare_list_edit)
         self.study_page.table.copyRequested.connect(self.copy_text)
+        self.speech = EnglishSpeech(self)
         for table in (self.table, self.study_page.table):
+            table.speakRequested.connect(self.speech.speak)
             table.word_clipboard = self.word_clipboard
             table.entryCycleRestartRequested.connect(lambda: self.set_global_hidden(True))
             table.wholeWordCopyRequested.connect(self.copy_whole_word)
@@ -192,7 +197,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.collapse_button.setIconSize(QSize(40, 26))
         self.collapse_button.setIcon(icon("chevron_down"))
         self.collapse_button.setCheckable(True)
-        self.collapse_button.setToolTip("收起添加单词区域 · Alt+↓")
+        self.collapse_button.setToolTip(f"收起添加单词区域 · {section_hint(False)}")
         self.collapse_button.setAccessibleName("收起添加单词区域")
         self.collapse_button.clicked.connect(self.set_form_collapsed)
         header.addWidget(self.collapse_button, 0, 1, Qt.AlignmentFlag.AlignCenter)
@@ -239,6 +244,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(self.save_current)
         self.toast = FloatingNotice(root)
+        self.speech.notice.connect(self.toast.show_message)
         self.toast.actionTriggered.connect(self.locate_duplicate)
         footer.addWidget(self.cancel_button)
         footer.addWidget(self.star_button)
@@ -265,6 +271,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         }
         callbacks["toggle_visibility"] = self.set_global_hidden
         callbacks["focus_search"] = self.focus_search
+        callbacks["speak"] = self.speak_current
         callbacks['switch_focus_region'] = self.switch_focus_region
         callbacks['toggle_study_timer'] = self.study_page.timer_button.click
         callbacks['clear_copied_words'] = self.word_clipboard.clear_copied_words
@@ -273,7 +280,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             action = f"tab_{key}"
             fixed[action] = (f"Alt+{number}",)
             callbacks[action] = lambda key=key: self.activate_filter(key)
-            self.filter_buttons[key].setToolTip(fixed[action][0])
+            self.filter_buttons[key].setToolTip(display_shortcut(fixed[action][0]))
         for action, chord, callback in (
             ('tab_previous', 'Alt+Left', lambda: self.activate_adjacent_filter(-1)),
             ('tab_next', 'Alt+Right', lambda: self.activate_adjacent_filter(1)),
@@ -283,6 +290,12 @@ class MainWindow(ListControllerMixin, QMainWindow):
             fixed[action] = (chord,)
             callbacks[action] = callback
         scoped = {"focus_search": self.can_focus_search}
+        scoped["speak"] = self.can_speak
+        for owner, chord in enumerate(RELATED_SPEECH_KEYS):
+            action = f"speak_related_{owner}"
+            fixed[action] = (chord,)
+            callbacks[action] = lambda owner=owner: self.speak_current(owner)
+            scoped[action] = self.can_speak
         scoped['switch_focus_region'] = self.can_switch_focus_region
         scoped['toggle_study_timer'] = self.can_toggle_study_timer
         scoped['clear_copied_words'] = lambda focus: (
@@ -406,7 +419,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.collapse_button.setChecked(collapsed)
         self.collapse_button.setIcon(icon("chevron_up" if collapsed else "chevron_down"))
         label = f"{'展开' if collapsed else '收起'}{self.form_title.text()}区域"
-        self.collapse_button.setToolTip(label + (' · Alt+↑' if collapsed else ' · Alt+↓'))
+        self.collapse_button.setToolTip(f'{label} · {section_hint(collapsed)}')
         self.collapse_button.setAccessibleName(label)
         if not collapsed:
             self.restore_input_focus(self.blocks[0].word)
@@ -484,7 +497,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def update_tab_tooltips(self):
         for number, (key, button) in enumerate(self.filter_buttons.items(), 1):
-            button.setToolTip(f'Alt+{number}' + (' · Alt+←/→' if key != self.filter_name else ''))
+            button.setToolTip(f'{NAV_LABEL}+{number}' + (f' · {NAV_LABEL}+←/→' if key != self.filter_name else ''))
 
     def activate_adjacent_filter(self, step):
         pages = list(self.filter_buttons)
@@ -509,6 +522,24 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def can_switch_focus_region(self, focus):
         return self.filter_name != 'study17' and self.can_use_region_shortcuts(focus)
+
+    def can_speak(self, focus):
+        if not self.can_use_region_shortcuts(focus):
+            return False
+        table = self.current_table()
+        if focus is table or focus in table.delegate.editor_widgets():
+            return table.speech_row() is not None
+        return (self.can_use_form_shortcuts(focus)
+                and any(focus in block.input_order() for block in self.blocks))
+
+    def speak_current(self, owner=-1):
+        if not -1 <= owner < len(RELATED_SPEECH_KEYS):
+            return
+        if self.focused_block() is not None:
+            if owner + 1 < len(self.blocks):
+                self.speech.speak(self.blocks[owner + 1].word.text())
+        else:
+            self.current_table().speak_selected_word(owner)
 
     def can_toggle_study_timer(self, focus):
         button = self.study_page.timer_button
@@ -550,6 +581,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
 
     def add_block(self, text="", senses=None, related=False, *, position=None, phonetic=""):
         block = WordBlock(text, senses, related, phonetic=phonetic, clipboard=self.word_clipboard)
+        block.speakRequested.connect(lambda: self.speech.speak(block.word.text()))
         block.copyRequested.connect(lambda: self.copy_form_word(block))
         block.pasteRequested.connect(lambda words, field: self.paste_form_words(block, words, field))
         block.undoPasteRequested.connect(lambda field: self.undo_form_paste(block.paste_undo, field))
@@ -632,7 +664,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.edit_id = entry.id if entry else None
         self.form_title.setText("编辑单词" if self.edit_id is not None else "添加单词")
         label = f"{'展开' if self.form_collapsed else '收起'}{self.form_title.text()}区域"
-        self.collapse_button.setToolTip(label + (' · Alt+↑' if self.form_collapsed else ' · Alt+↓'))
+        self.collapse_button.setToolTip(f'{label} · {section_hint(self.form_collapsed)}')
         self.collapse_button.setAccessibleName(label)
         entry = entry or WordEntry()
         self.add_block(entry.text, entry.senses, phonetic=entry.phonetic)
@@ -701,7 +733,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
         self.star_button.setIcon(icon("star", GOLD if self.star_button.isChecked() else "#596371"))
         if hasattr(self, "shortcuts"):
             key = self.shortcuts.labels()["important"]
-            self.star_button.setToolTip(f"重点 · F1 · {key}")
+            self.star_button.setToolTip(f"重点 · {function_hint('F1')} · {key}")
         self.form_changed()
 
     def toggle_form_star(self):
@@ -732,6 +764,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         return self.study_page.table if self.filter_name == 'study17' else self.table
 
     def update_tab_order(self, *, preserve_view=False):
+        for owner, block in enumerate(self.blocks, -1):
+            block.set_speech_owner(owner)
         if preserve_view and self._reorder_scroll is None:
             self._reorder_scroll = self.form_scroll.verticalScrollBar().value()
         self.schedule_editor_resize()
@@ -844,6 +878,8 @@ class MainWindow(ListControllerMixin, QMainWindow):
         keys = self.shortcuts.labels()
         self.table.edit_word_shortcut = keys['edit_selected']
         self.table.important_shortcut = keys['important']
+        for table in (self.table, self.study_page.table):
+            table.speak_shortcut = keys['speak']
         self.update_visibility_button()
         self.update_related_actions()
         self.update_save_button()
@@ -1592,6 +1628,7 @@ class MainWindow(ListControllerMixin, QMainWindow):
             event.ignore()
             return
         self.study_page.timer.dispose()
+        self.speech.stop()
         self._search_timer.stop()
         self.list_jobs.shutdown()
         self._closing = True

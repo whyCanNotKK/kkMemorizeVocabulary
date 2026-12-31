@@ -829,6 +829,7 @@ def test_new_word_appends_expanded_with_related_and_scrolls_to_bottom(window, re
     old_ids = [repo.save(WordEntry(f"old-{number}", [Sense("n.", "旧词")])).id
                for number in range(30)]
     window.refresh()
+    window.reveal(old_ids[0], True)
     window.table.scrollToTop()
     fill_form(window, "newest")
     window.add_related()
@@ -841,7 +842,8 @@ def test_new_word_appends_expanded_with_related_and_scrolls_to_bottom(window, re
     latest = repo.list_entries()[-1]
     roots = [row for row in window.model.rows if row.first]
     assert [row.entry.id for row in roots] == old_ids + [latest.id]
-    assert all(row.hidden for row in roots[:-1])
+    assert not roots[0].hidden
+    assert all(row.hidden for row in roots[1:-1])
     assert not roots[-1].hidden
     assert window.model.rows[-1].word.text == "related-newest"
     assert not window.model.rows[-1].hidden
@@ -916,12 +918,19 @@ def test_global_toggle_keeps_visibility_when_inline_edit_is_invalid(window, repo
     assert repo.get(saved.id).senses[0].translation
 
 
-def test_edit_existing_does_not_reveal_or_reorder(window, repo):
+def test_form_edit_reveals_saved_group_and_keeps_other_visibility_and_order(window, repo, qtbot):
     saved = seed(repo)
-    newer = repo.save(WordEntry("later", [Sense("adv.", "稍后")]))
+    repo.save(WordEntry("later", [Sense("adv.", "稍后")]))
+    visible = repo.save(WordEntry("open", [Sense("adj.", "打开的")]))
     window.refresh()
+    window.reveal(visible.id, True)
     window.list_action(saved.id, "edit")
     window.blocks[0].rows[0].translation.setPlainText("已修改")
-    assert window._save_form()
-    assert [row.entry.id for row in window.model.rows] == [saved.id, newer.id]
-    assert all(row.hidden for row in window.model.rows)
+    qtbot.mouseClick(window.save_button, Qt.MouseButton.LeftButton)
+    assert [(row.word.text, row.sense, row.hidden) for row in window.model.rows] == [
+        ("record", 0, False), ("record", 1, False), ("recorder", 0, False),
+        ("later", 0, True), ("open", 0, False),
+    ]
+    assert window.revealed == {saved.id, visible.id}
+    assert window.current_anchor()[0] == saved.id
+    assert window.table.hasFocus()

@@ -37,7 +37,7 @@ def test_drag_continues_scrolling_outside_with_distance_speed(window, repo, qtbo
         viewport = table.viewport()
         rect = table.visualRect(table.model().index(0, table.model().columnCount() - 1))
         handle = viewport
-        origin = QPoint(rect.left() + 17, rect.top() + 18)
+        origin = dict(table.action_rects(rect))["drag"].center()
         scroll = table
         tick = table._auto_scroll_drag
     else:

@@ -263,9 +263,9 @@ def test_clear_copied_words_remap_updates_hint_and_binding(window, repo, qtbot):
     hint = "已复制单词会在页码右边看到。\n{}或普通复制其他内容会清空当前复制。"
     assert dialog.copy_hint.text() == hint.format("Ctrl+Q")
     dialog.buttons[action].click()
-    qtbot.keyClick(dialog.editors[action], Qt.Key.Key_Q, Qt.KeyboardModifier.AltModifier)
-    assert dialog.copy_hint.text() == hint.format("Alt+Q")
-    assert repo.shortcuts()[action] == "Alt+Q"
+    qtbot.keyClick(dialog.editors[action], Qt.Key.Key_G, Qt.KeyboardModifier.AltModifier)
+    assert dialog.copy_hint.text() == hint.format("Alt+G")
+    assert repo.shortcuts()[action] == "Alt+G"
     dialog.close()
     window.activateWindow()
     window.table.setFocus()
@@ -273,7 +273,7 @@ def test_clear_copied_words_remap_updates_hint_and_binding(window, repo, qtbot):
     window.copy_whole_word(copied("pot"))
     qtbot.keyClick(window.table, Qt.Key.Key_Q, CTRL)
     assert window.pagination.copied_words.text() == "已复制整词：pot"
-    qtbot.keyClick(window.table, Qt.Key.Key_Q, Qt.KeyboardModifier.AltModifier)
+    qtbot.keyClick(window.table, Qt.Key.Key_G, Qt.KeyboardModifier.AltModifier)
     assert not window.pagination.copied_words.text()
     dialog.restore_button.click()
     assert dialog.copy_hint.text() == hint.format("Ctrl+Q")
@@ -549,10 +549,10 @@ def test_list_copy_hidden_then_related_right_click(window, repo, qtbot, monkeypa
     action_index = table.model().index(0, table.action_column)
     assert table.model().rows[0].hidden
     expected_actions = {
-        "pending": ["drag", "copy", "edit", "learned", "trash"],
-        "all": ["copy", "edit", "learned", "trash"],
-        "learned": ["drag", "copy", "edit", "learned", "trash"],
-        "study17": ["copy", "study"],
+        "pending": ["drag", "speak", "copy", "edit", "learned", "trash"],
+        "all": ["drag", "speak", "copy", "edit", "learned", "trash"],
+        "learned": ["drag", "speak", "copy", "edit", "learned", "trash"],
+        "study17": ["speak", "copy", "study"],
     }
     assert list(dict(table.action_rects(table.visualRect(action_index)))) == expected_actions[page]
     if page != "study17":
@@ -716,7 +716,7 @@ def test_completed_study_copy_and_paste_preserve_progress(window, repo, qtbot, m
     before = repo.study_backup()
     table = page.table
     action = page.model.index(0, page.model.action_column)
-    assert [name for name, _ in table.action_rects(table.visualRect(action))] == ["copy"]
+    assert [name for name, _ in table.action_rects(table.visualRect(action))] == ["speak", "copy"]
     qtbot.mouseClick(table.viewport(), LEFT, pos=action_point(table, action, "copy"))
     assert decode(clip()) == RelatedWord(entry.text, entry.senses)
     index = page.model.index(0, 1)
@@ -994,8 +994,9 @@ def test_copy_layout_at_window_widths(window, repo, qtbot, monkeypatch, minimum)
     assert len(set(translations)) == 1 and translations[0] > 0
     for block in window.blocks:
         row = block.rows[0]
-        assert row.translation.geometry().right() < row.copy_button.geometry().left()
-        assert row.copy_button.geometry().right() < row.drag_handle.geometry().left()
+        assert row.translation.geometry().right() < row.drag_handle.geometry().left()
+        assert row.drag_handle.geometry().right() < row.speak_button.geometry().left()
+        assert row.speak_button.geometry().right() < row.copy_button.geometry().left()
     # Geometry and hit-testing also run on the Windows Qt backend without
     # accessing the system clipboard. Clipboard round trips are tested above.
     table.wholeWordCopyRequested.disconnect(window.copy_whole_word)

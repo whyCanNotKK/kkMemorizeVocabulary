@@ -299,7 +299,13 @@ class InputFocusPolicy(QObject):
                 return False
             target = source if self.role(source) else source.parentWidget()
             if self.role(target) == 'list' and source is target.viewport():
-                if origin is not None and target.cancelable_action_at(event.position().toPoint()):
+                action = target.action_at(event.position().toPoint()) if origin is not None else None
+                if action == 'speak':
+                    # Undo the viewport's implicit focus before queued inline submission.
+                    origin.generation = self.generation
+                    self.restore(origin, deferred=False)
+                    return False
+                if action in ('trash', 'edit'):
                     origin.generation = self.generation
                     self._action_origin = origin
                     QTimer.singleShot(0, self._clear_action_origin)

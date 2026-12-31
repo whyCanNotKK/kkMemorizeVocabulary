@@ -53,7 +53,7 @@ def test_settings_remap_vertical_navigation_restore_and_persist(window, repo, qt
     assert dialog.editors['navigate_up'].text() == 'Ctrl+W'
     assert dialog.editors['navigate_down'].text() == 'Ctrl+S'
     dialog.record('navigate_up')
-    dialog.capture('navigate_up', 'Alt+W')
+    dialog.capture('navigate_up', 'Alt+D')
     dialog.record('navigate_down')
     dialog.capture('navigate_down', 'Alt+S')
     assert dialog.editors['navigate_down'].text() == 'Alt+S'
@@ -65,7 +65,7 @@ def test_settings_remap_vertical_navigation_restore_and_persist(window, repo, qt
     assert first.hasFocus()
     qtbot.keyClick(first, Qt.Key.Key_S, Qt.KeyboardModifier.AltModifier)
     assert second.hasFocus()
-    qtbot.keyClick(second, Qt.Key.Key_W, Qt.KeyboardModifier.AltModifier)
+    qtbot.keyClick(second, Qt.Key.Key_D, Qt.KeyboardModifier.AltModifier)
     assert first.hasFocus()
     window.search_box.setFocus()
     repo.save(WordEntry('result', [Sense('n.', '')]))
@@ -74,7 +74,7 @@ def test_settings_remap_vertical_navigation_restore_and_persist(window, repo, qt
     assert window.table.hasFocus()
     reopened = Repository(repo.path)
     try:
-        assert reopened.shortcuts()['navigate_up'] == 'Alt+W'
+        assert reopened.shortcuts()['navigate_up'] == 'Alt+D'
         assert reopened.shortcuts()['navigate_down'] == 'Alt+S'
     finally:
         reopened.close()

@@ -47,12 +47,11 @@ def test_list_outside_release_commits_last_preview(window, repo, qtbot, kind):
     number = next(i for i, row in enumerate(rows)
                   if row.entry.id == saved.id and (kind == "word" or row.owner == owner)
                   and row.sense == 0)
-    column = 5 if kind == "word" else 1 if kind == "related" else 2
     if kind == "word":
-        # The drag handle is the first action in the last column.
-        rect = table.visualRect(table.model().index(number, table.model().columnCount() - 1))
-        origin = QPoint(rect.left() + 17, rect.top() + 18)
+        rect = table.visualRect(table.model().index(number, table.action_column))
+        origin = dict(table.action_rects(rect))["drag"].center()
     else:
+        column = 1 if kind == "related" else 2
         rect = table.visualRect(table.model().index(number, column))
         origin = QPoint(rect.left() + 10, rect.top() + 18) if kind == "related" else rect.center()
     qtbot.mousePress(table.viewport(), Qt.MouseButton.LeftButton, pos=origin)

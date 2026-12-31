@@ -5,13 +5,18 @@ from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QDialog
 
-from vocabulary.domain import Sense, WordEntry, DEFAULT_SHORTCUTS, ValidationError
+from vocabulary.domain import Sense, WordEntry, DEFAULT_SHORTCUTS, MACOS, PHYSICAL_CTRL, ValidationError
 from vocabulary.learning import StudyContext
 from vocabulary.shortcuts import SettingsDialog, normalize_shortcut
 from vocabulary.storage import Repository
 
 
-def press(qtbot, key=Qt.Key.Key_Tab, modifiers=Qt.KeyboardModifier.ControlModifier):
+REGION_MODIFIER = Qt.KeyboardModifier.MetaModifier if MACOS else Qt.KeyboardModifier.ControlModifier
+
+
+def press(qtbot, key=Qt.Key.Key_Tab, modifiers=None):
+    if modifiers is None:
+        modifiers = REGION_MODIFIER if key == Qt.Key.Key_Tab else Qt.KeyboardModifier.ControlModifier
     qtbot.keyClick(QApplication.focusWidget(), key, modifiers)
 
 
@@ -141,7 +146,7 @@ def test_study_shortcut_does_not_restart_completed_task(window, repo, qtbot, mon
     assert list(repo.connection.iterdump()) == before and not page.timer.running
 
 
-@pytest.mark.parametrize('action,new_key', [('switch_focus_region', Qt.Key.Key_Tab), ('toggle_study_timer', Qt.Key.Key_P)])
+@pytest.mark.parametrize('action,new_key', [('switch_focus_region', Qt.Key.Key_Tab), ('toggle_study_timer', Qt.Key.Key_L)])
 def test_new_shortcuts_record_persist_conflict_and_restore(window, repo, qtbot, action, new_key):
     dialog = SettingsDialog(window.shortcuts, window)
     qtbot.addWidget(dialog)
@@ -150,7 +155,7 @@ def test_new_shortcuts_record_persist_conflict_and_restore(window, repo, qtbot, 
     qtbot.waitUntil(dialog.isActiveWindow)
     dialog.buttons[action].click()
     qtbot.keyClick(dialog.editors[action], new_key, Qt.KeyboardModifier.AltModifier)
-    expected = 'Alt+Tab' if action == 'switch_focus_region' else 'Alt+P'
+    expected = 'Alt+Tab' if action == 'switch_focus_region' else 'Alt+L'
     assert window.shortcuts.values[action] == expected
     reopened = Repository(repo.path)
     try:
@@ -170,15 +175,15 @@ def test_existing_shortcuts_survive_new_default_collision(repo):
     reopened = Repository(repo.path)
     try:
         assert reopened.shortcuts()['save'] == 'Ctrl+P'
-        assert reopened.shortcuts()['toggle_study_timer'] == 'Ctrl+Shift+P'
-        assert reopened.shortcuts()['switch_focus_region'] == 'Ctrl+Tab'
+        assert reopened.shortcuts()['toggle_study_timer'] == f'{PHYSICAL_CTRL}+Shift+P'
+        assert reopened.shortcuts()['switch_focus_region'] == DEFAULT_SHORTCUTS['switch_focus_region']
     finally:
         reopened.close()
 
 
 def test_modified_backtab_normalizes_to_shift_tab():
-    assert normalize_shortcut('Ctrl+Shift+Tab') == 'Ctrl+Shift+Tab'
-    assert normalize_shortcut('Ctrl+Backtab') == 'Ctrl+Shift+Tab'
+    assert normalize_shortcut(f'{PHYSICAL_CTRL}+Shift+Tab') == f'{PHYSICAL_CTRL}+Shift+Tab'
+    assert normalize_shortcut(f'{PHYSICAL_CTRL}+Backtab') == f'{PHYSICAL_CTRL}+Shift+Tab'
 
 
 def test_region_switch_overrides_old_deferred_input_focus(window, qtbot):
@@ -190,16 +195,16 @@ def test_region_switch_overrides_old_deferred_input_focus(window, qtbot):
 
 
 def test_remapped_region_and_timer_keys_replace_defaults(window, repo, qtbot, monkeypatch):
-    window.shortcuts.update(dict(window.shortcuts.values, switch_focus_region='Ctrl+Shift+Tab', toggle_study_timer='Alt+P'))
+    window.shortcuts.update(dict(window.shortcuts.values, switch_focus_region=f'{PHYSICAL_CTRL}+Shift+Tab', toggle_study_timer='Alt+L'))
     window.blocks[0].word.setFocus()
-    press(qtbot, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    press(qtbot, Qt.Key.Key_Backtab, REGION_MODIFIER | Qt.KeyboardModifier.ShiftModifier)
     assert window.table.hasFocus()
     press(qtbot)
     assert window.table.hasFocus()
     page, _ = start_study(window, repo, monkeypatch)
     press(qtbot, Qt.Key.Key_P)
     assert not page.timer.running
-    press(qtbot, Qt.Key.Key_P, Qt.KeyboardModifier.AltModifier)
+    press(qtbot, Qt.Key.Key_L, Qt.KeyboardModifier.AltModifier)
     assert page.timer.running
 
 

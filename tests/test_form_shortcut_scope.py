@@ -21,13 +21,13 @@ def test_form_f1_toggles_draft_and_survives_remapping(window, repo, qtbot, editi
         assert repo.get(entry.id) == entry
         assert window.star_button.toolTip() == '重点 · F1 · Ctrl+I'
 
-    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+I'))
-    assert window.star_button.toolTip() == '重点 · F1 · Alt+I'
+    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+L'))
+    assert window.star_button.toolTip() == '重点 · F1 · Alt+L'
     block.word.setFocus()
     before = window.star_button.isChecked()
     qtbot.keyClick(block.word, Qt.Key.Key_F1)
     assert window.star_button.isChecked() != before
-    qtbot.keyClick(block.word, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+    qtbot.keyClick(block.word, Qt.Key.Key_L, Qt.KeyboardModifier.AltModifier)
     assert window.star_button.isChecked() == before
     assert window._save_form()
     saved = repo.get(entry.id) if editing else next(e for e in repo.list_entries() if e.text == 'new')

@@ -7,7 +7,7 @@ from .domain import POS_OPTIONS, normalize_pos
 
 
 def pos_shortcut(event, current):
-    if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+    if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
         return None
     if Qt.Key.Key_1 <= event.key() <= Qt.Key.Key_9:
         return POS_OPTIONS[event.key() - Qt.Key.Key_1][0]

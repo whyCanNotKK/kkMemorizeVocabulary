@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHeaderVi
 from .learning import StudyContext, format_study_duration_parts
 from .theme import ACCENT, GOLD, MUTED, icon
 from .widgets import button
+from .shortcut_keys import section_hint
 
 
 TIMING_PARTS_ROLE = Qt.ItemDataRole.UserRole
@@ -436,7 +437,7 @@ class StudyHistoryPanel(QFrame):
         self.collapse_button.setChecked(collapsed)
         self.collapse_button.setIcon(icon('chevron_up' if collapsed else 'chevron_down'))
         label = f'{"展开" if collapsed else "收起"}背单词记录区域'
-        self.collapse_button.setToolTip(label + (' · Alt+↑' if collapsed else ' · Alt+↓'))
+        self.collapse_button.setToolTip(f'{label} · {section_hint(collapsed)}')
         self.collapse_button.setAccessibleName(label)
         self.refresh(scroll_to_latest=not collapsed)
         if not collapsed:

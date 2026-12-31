@@ -2,9 +2,11 @@
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
+from .shortcut_keys import key_modifiers
+
 
 def navigation_step(event):
-    if event.modifiers() != Qt.KeyboardModifier.NoModifier:
+    if key_modifiers(event.key(), event.modifiers()) != Qt.KeyboardModifier.NoModifier:
         return None
     return {Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1}.get(event.key())
 

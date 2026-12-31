@@ -25,4 +25,6 @@ The initial macOS build targets Apple Silicon (M1 or later) and is not signed or
 
 Once words are in **待记** (To learn), open **十七天背单词** to start studying.
 
+Click a speaker to hear that word, or press **Alt+J** to hear the main word. Hold **Alt** and press **Q W E R T Y U I O P** for the first ten related words, respectively. On Mac, use **Option (⌥)** for Alt. Speech uses installed English voices offline and prefers US English. The seventeen-day study page reads the main word when you reveal its answer. You can turn this off in settings.
+
 For source setup, testing and builds, see the [development guide (Chinese)](docs/开发指南.md).

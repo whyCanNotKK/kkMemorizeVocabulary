@@ -249,7 +249,8 @@ class StudyPage(QWidget):
         self.render()
 
     def reveal(self, word_id, expanded):
-        if expanded and word_id not in self.revealed and any(task.entry.id == word_id for task in self.tasks):
+        newly_revealed = expanded and word_id not in self.revealed
+        if newly_revealed and any(task.entry.id == word_id for task in self.tasks):
             if not self.start_timer():
                 return
         if expanded:
@@ -269,6 +270,9 @@ class StudyPage(QWidget):
             self.render()
         if expanded:
             self.table.ensure_entry_visible(word_id)
+            if (newly_revealed and word_id in ids and self.isVisible()
+                    and self.repository.study_auto_speak_enabled()):
+                self.table.speakRequested.emit(self.model.study_tasks[word_id].entry.text)
 
     def set_spelling_settings(self, settings):
         self._spelling_settings = settings

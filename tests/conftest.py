@@ -1,5 +1,6 @@
 import os
 from shutil import copyfile
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -8,6 +9,12 @@ import pytest
 from vocabulary.storage import Repository
 from vocabulary.theme import apply_theme
 from vocabulary.window import MainWindow
+
+
+@pytest.fixture(autouse=True)
+def silent_speech(monkeypatch):
+    # Study reveals play by default. Keep UI tests independent of audio devices.
+    monkeypatch.setattr("vocabulary.speech._english_engine", Mock(side_effect=Mock))
 
 
 @pytest.fixture(scope="session")

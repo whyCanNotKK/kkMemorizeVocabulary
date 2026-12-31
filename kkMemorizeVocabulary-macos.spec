@@ -11,6 +11,11 @@ a = Analysis(
               'tkinter', 'pytest', 'pytestqt'],
     noarchive=False,
 )
+# QtTextToSpeech's PyInstaller hook collects native speech plugins and the test backend.
+a.binaries = [item for item in a.binaries if 'qtexttospeech_mock' not in Path(item[0]).name]
+if not any('texttospeech' in Path(item[0]).parts and 'darwin' in Path(item[0]).name
+           for item in a.binaries):
+    raise RuntimeError("Missing Qt TextToSpeech Darwin plugin in macOS build")
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='kkMemorizeVocabulary',
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False, console=False)

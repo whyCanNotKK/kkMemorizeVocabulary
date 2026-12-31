@@ -222,10 +222,10 @@ def test_flag_keys_update_selected_main_word_and_persist(window, repo, qtbot, pa
 def test_remapped_important_shortcut_only_updates_selected_list_word(window, repo, qtbot):
     entry = seed(window, repo)
     draft = window.form_value()
-    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+I'))
+    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+L'))
     qtbot.keyClick(window.table, Qt.Key.Key_I, Qt.KeyboardModifier.ControlModifier)
     assert repo.get(entry.id).important
-    qtbot.keyClick(window.table, Qt.Key.Key_I, Qt.KeyboardModifier.AltModifier)
+    qtbot.keyClick(window.table, Qt.Key.Key_L, Qt.KeyboardModifier.AltModifier)
     assert not repo.get(entry.id).important
     assert window.form_value() == draft
     qtbot.keyClick(window.table, Qt.Key.Key_F1)

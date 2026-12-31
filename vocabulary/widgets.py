@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from .domain import POS_OPTIONS, SHORTCUT_LABELS, RelatedWord, Sense, normalize_pos
 from .drag_reorder import move_layout_item
-from .theme import MUTED, copy_word_tooltip, draw_related_arrow, draw_symbol, icon, related_drag_tooltip
+from .theme import MUTED, copy_word_tooltip, draw_related_arrow, draw_symbol, icon, related_drag_tooltip, speech_tooltip
 from .pos_picker import pos_shortcut
 from .word_paste import handle_word_paste, set_word_field
 from .input_placeholder import EnterPlaceholder
@@ -362,7 +362,7 @@ class SenseRow(QWidget):
     addRequested = Signal()
     removeRequested = Signal()
 
-    def __init__(self, sense=None, parent=None):
+    def __init__(self, sense=None, parent=None, *, speech=False):
         super().__init__(parent)
         self.setFixedHeight(INPUT_HEIGHT)
         sense = sense or Sense()
@@ -397,8 +397,17 @@ class SenseRow(QWidget):
         tools = QHBoxLayout()
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(2)
-        tools.addWidget(self.copy_button)
         tools.addWidget(self.drag_handle)
+        if speech:
+            self.speak_button = button("", quiet=True)
+            self.speak_button.setFixedSize(28, INPUT_HEIGHT)
+            self.speak_button.setIconSize(QSize(20, 20))
+            self.speak_button.setIcon(icon("speak"))
+            self.speak_button.setStyleSheet("QPushButton { padding: 0; }")
+            self.speak_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.speak_button.setSizePolicy(size_policy)
+            tools.addWidget(self.speak_button)
+        tools.addWidget(self.copy_button)
         for control, symbol, name, callback in (
                 (self.add_button, "plus_circle", SHORTCUT_LABELS["add_sense"], self.addRequested.emit),
                 (self.remove_button, "trash", SHORTCUT_LABELS["remove_sense"], self.removeRequested.emit)):
@@ -454,6 +463,7 @@ class RelatedIndicator(QWidget):
 
 
 class WordBlock(QFrame):
+    speakRequested = Signal()
     changed = Signal()
     focused = Signal(object)
     structureChanged = Signal()
@@ -471,6 +481,7 @@ class WordBlock(QFrame):
         self.setObjectName("wordBlock")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.related = related
+        self._speech_owner = 0 if related else -1
         self.rows = []
         self.word_clipboard = clipboard
         self.paste_undo = None
@@ -528,7 +539,8 @@ class WordBlock(QFrame):
         self._refresh_actions()
 
     def _append_sense(self, sense):
-        row = SenseRow(sense)
+        row = SenseRow(sense, speech=True)
+        row.speak_button.clicked.connect(self.speakRequested)
         row.translation.installEventFilter(self)
         row.copy_button.clicked.connect(self.copyRequested)
         row.changed.connect(self.changed)
@@ -641,8 +653,19 @@ class WordBlock(QFrame):
         self._keys = keys
         self._refresh_actions()
 
+    @property
+    def speak_button(self):
+        return self.rows[0].speak_button
+
+    def set_speech_owner(self, owner):
+        self._speech_owner = owner
+        self.speak_button.setAccessibleName("朗读关联词" if self.related else "朗读主词")
+        self.speak_button.setToolTip(speech_tooltip(owner, self._keys.get("speak")))
+
     def _refresh_actions(self):
+        self.set_speech_owner(self._speech_owner)
         for index, row in enumerate(self.rows):
+            row.speak_button.setVisible(index == 0)
             row.copy_button.setVisible(index == 0)
             row.add_button.setToolTip(SHORTCUT_LABELS["add_sense"] + (f" · {self._keys['add_sense']}" if self._keys else ""))
             row.remove_button.setToolTip(SHORTCUT_LABELS["remove_sense"] + (f" · {self._keys['remove_sense']}" if self._keys else ""))

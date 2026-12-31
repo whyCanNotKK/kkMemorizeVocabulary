@@ -286,8 +286,8 @@ def test_completed_words_are_below_pending_revealed_and_have_no_mark_actions(win
     assert all(not row.hidden for row in page.model.rows if row.entry.id == words[0].id)
     index = next(page.model.index(i, page.model.action_column) for i, row in enumerate(page.model.rows)
                  if row.first and row.entry.id == words[0].id)
-    assert index.data(Qt.ItemDataRole.AccessibleTextRole) == '复制单词完整内容'
-    assert [action for action, _ in page.table.action_rects(page.table.visualRect(index))] == ['copy']
+    assert index.data(Qt.ItemDataRole.AccessibleTextRole) == '朗读主词；复制单词完整内容'
+    assert [action for action, _ in page.table.action_rects(page.table.visualRect(index))] == ['speak', 'copy']
     requests = []
     page.table.actionRequested.connect(lambda *args: requests.append(args))
     page.table.select_entry(words[0].id, scroll=True)

@@ -73,6 +73,49 @@ def test_native_form_f1_fires_once_and_leaves_list_handling_available(window, qt
     assert not bridge.dispatch_key(0x70, False)
 
 
+def test_native_speech_uses_draft_once_and_rechecks_focus(window, qtbot, native, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(window.speech, "speak", spoken.append)
+    window.shortcuts.update(dict(window.shortcuts.values, speak="Ctrl+R"))
+    block = window.blocks[0]
+    block.word.setText("uncommitted")
+    block.rows[0].translation.setFocus()
+    bridge, _ = native
+    bridge.refresh()
+    for change_focus in (False, True):
+        bridge.dispatch_key(0xA2, True)
+        assert bridge.dispatch_key(ord("R"), True)
+        assert bridge.dispatch_key(ord("R"), True)
+        assert bridge.dispatch_key(ord("R"), False)
+        bridge.dispatch_key(0xA2, False)
+        if change_focus:
+            window.search_box.setFocus()
+        qtbot.wait(10)
+        assert spoken == ["uncommitted"]
+
+
+def test_native_alt_speech_uses_current_order_once(window, qtbot, native, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(window.speech, "speak", spoken.append)
+    window.reset_form(WordEntry("main", [Sense("n.", "")], [
+        RelatedWord(f"child{i}", [Sense("n.", "")]) for i in range(11)]))
+    window.blocks[-1].word.setFocus()
+    bridge, _ = native
+    bridge.refresh()
+    bridge.dispatch_key(0xA4, True)
+    for key in "JQWERTYUIOP":
+        assert bridge.dispatch_key(ord(key), True)
+        assert bridge.dispatch_key(ord(key), True)
+        assert bridge.dispatch_key(ord(key), False)
+    bridge.dispatch_key(0xA4, False)
+    bridge.dispatch_key(0xA0, True)
+    assert not bridge.dispatch_key(0x70, True)
+    assert not bridge.dispatch_key(0x70, False)
+    bridge.dispatch_key(0xA0, False)
+    qtbot.wait(20)
+    assert spoken == ["main", *[f"child{i}" for i in range(10)]]
+
+
 def test_native_list_important_chord_and_f1_share_scope(window, repo, qtbot, native):
     entry = repo.save(WordEntry('saved', [Sense('n.', 'meaning')]))
     window.refresh()
@@ -123,15 +166,15 @@ def test_native_chords_release_for_foreign_window_and_suspended_recorder(window,
 def test_native_chords_follow_saved_remapping_and_leave_editing_keys_alone(window, qtbot, native):
     window.blocks[0].word.setFocus()
     bridge, api = native
-    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+J"))
+    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+H"))
     bridge.refresh()
     bridge.dispatch_key(0xA2, True)
     assert not bridge.dispatch_key(ord("J"), True)
     assert not bridge.dispatch_key(ord("A"), True)
     bridge.dispatch_key(0xA2, False)
     bridge.dispatch_key(0xA4, True)
-    assert bridge.dispatch_key(ord("J"), True)
-    bridge.dispatch_key(ord("J"), False)
+    assert bridge.dispatch_key(ord("H"), True)
+    bridge.dispatch_key(ord("H"), False)
     bridge.dispatch_key(0xA4, False)
     qtbot.wait(20)
     assert len(window.blocks[0].rows) == 2
@@ -171,7 +214,7 @@ def test_queued_native_chord_is_discarded_after_configuration_changes(window, qt
     bridge, api = native
     bridge.dispatch_key(0xA2, True)
     assert bridge.dispatch_key(ord("J"), True)
-    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+J"))
+    window.shortcuts.update(dict(window.shortcuts.values, add_sense="Alt+H"))
     qtbot.wait(20)
     assert len(window.blocks[0].rows) == 1
 
@@ -238,13 +281,13 @@ def test_native_visibility_shortcut_fires_once_and_follows_remapping(window, qtb
     bridge.dispatch_key(0xA2, False)
     qtbot.wait(20)
     assert not window.global_hidden
-    window.shortcuts.update(dict(window.shortcuts.values, toggle_visibility="Alt+E"))
+    window.shortcuts.update(dict(window.shortcuts.values, toggle_visibility="Alt+D"))
     bridge.dispatch_key(0xA2, True)
     assert not bridge.dispatch_key(ord("O"), True)
     bridge.dispatch_key(0xA2, False)
     bridge.dispatch_key(0xA4, True)
-    assert bridge.dispatch_key(ord("E"), True)
-    bridge.dispatch_key(ord("E"), False)
+    assert bridge.dispatch_key(ord("D"), True)
+    bridge.dispatch_key(ord("D"), False)
     bridge.dispatch_key(0xA4, False)
     qtbot.wait(20)
     assert window.global_hidden

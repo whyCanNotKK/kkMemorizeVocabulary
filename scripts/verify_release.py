@@ -30,6 +30,9 @@ def main():
     directory = ROOT / "dist" / "kkMemorizeVocabulary"
     executable = directory / "kkMemorizeVocabulary.exe"
     assert executable.is_file(), "EXE is missing"
+    plugins = directory / "_internal" / "PySide6" / "plugins" / "texttospeech"
+    for backend in ("sapi", "winrt"):
+        assert (plugins / f"qtexttospeech_{backend}.dll").is_file(), f"Missing speech backend: {backend}"
     bad = [p for p in directory.rglob("*.dll")
            if p.name.lower().startswith(("api-ms-win-", "ext-ms-", "icudt"))
            or p.name.lower() in {"icuuc.dll", "icuin.dll"}]

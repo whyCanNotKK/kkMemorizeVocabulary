@@ -6,6 +6,9 @@ import sys
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
+from .domain import RELATED_SPEECH_KEYS
+from .shortcut_keys import CTRL_LABEL, display_shortcut
+
 
 BG = "#171b22"
 PANEL = "#1e242d"
@@ -147,6 +150,11 @@ def draw_symbol(p: QPainter, name: str, rect: QRectF, color: str):
         p.drawPolyline(QPolygonF([QPointF(-6, -6), QPointF(-5, 8), QPointF(5, 8), QPointF(6, -6)]))
         p.drawLine(QPointF(-2, -2), QPointF(-2, 5))
         p.drawLine(QPointF(2, -2), QPointF(2, 5))
+    elif name == "speak":
+        p.drawPolygon(QPolygonF([QPointF(-10, -3), QPointF(-6, -3), QPointF(-1, -8),
+                                 QPointF(-1, 8), QPointF(-6, 3), QPointF(-10, 3)]))
+        for radius in (5, 9):
+            p.drawArc(QRectF(-radius, -radius, 2 * radius, 2 * radius), -50 * 16, 100 * 16)
     elif name == "copy":
         p.drawRoundedRect(QRectF(-3, -4, 11, 13), 1.5, 1.5)
         p.drawPolyline(QPolygonF([QPointF(-6, 5), QPointF(-8, 5), QPointF(-8, -9),
@@ -337,10 +345,17 @@ def reveal_tooltip(study: bool = False) -> str:
                          f'{"输入词性" if study else "空格"}')
 
 
+def speech_tooltip(owner, main_shortcut):
+    if owner < 0:
+        return "朗读主词" + (f" · {main_shortcut}" if main_shortcut else "")
+    if owner >= len(RELATED_SPEECH_KEYS):
+        return "朗读关联词"
+    key = display_shortcut(RELATED_SPEECH_KEYS[owner])
+    return f"朗读关联词 · {key}"
+
+
 def copy_word_tooltip() -> str:
-    from .domain import _SHORTCUT_MODIFIER
-    modifier = "⌘" if _SHORTCUT_MODIFIER == "Meta" else "Ctrl"
-    return _tooltip_with_icon(f"整词复制 · {modifier}+1-9 · ", "mouse_right",
+    return _tooltip_with_icon(f"整词复制 · {CTRL_LABEL}+1-9 · ", "mouse_right",
                               alt="鼠标右键", suffix="单词区域空白处")
 
 

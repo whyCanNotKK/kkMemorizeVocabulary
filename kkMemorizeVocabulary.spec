@@ -21,7 +21,7 @@ a = Analysis(
 # ICU facade or old API-set shim discovered from another program on the build PATH.
 a.binaries = [item for item in a.binaries
               if not Path(item[0]).name.lower().startswith(('api-ms-win-', 'ext-ms-', 'icudt'))
-              and Path(item[0]).name.lower() not in {'icuuc.dll', 'icuin.dll'}]
+              and Path(item[0]).name.lower() not in {'icuuc.dll', 'icuin.dll', 'qtexttospeech_mock.dll'}]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='kkMemorizeVocabulary',
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False, console=False,

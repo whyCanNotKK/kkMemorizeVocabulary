@@ -133,8 +133,8 @@ def test_star_drag_and_edit_icon_follow_page_and_current_shortcut(tooltip_list, 
     assert hover(index)[0] == ('' if table.study_mode else '取消重点 · F1 · Ctrl+I\n整词复制 · \ufffc')
     index.data(Qt.ItemDataRole.UserRole).entry.important = False
     assert hover(index)[0] == ('' if table.study_mode else '设置为重点 · F1 · Ctrl+I\n整词复制 · \ufffc')
-    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+I'))
-    assert hover(index)[0] == ('' if table.study_mode else '设置为重点 · F1 · Alt+I\n整词复制 · \ufffc')
+    window.shortcuts.update(dict(window.shortcuts.values, important='Alt+L'))
+    assert hover(index)[0] == ('' if table.study_mode else '设置为重点 · F1 · Alt+L\n整词复制 · \ufffc')
     index = table._entry_index(entry.id, column=table.action_column)
     actions = dict(table.action_rects(table.visualRect(index), index.data(Qt.ItemDataRole.UserRole)))
     if 'trash' in actions:

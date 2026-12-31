@@ -5,7 +5,9 @@ from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, Si
 from PySide6.QtGui import QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget
 
-from .domain import CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, SHORTCUT_LABELS, ValidationError, shortcut_candidates
+from .domain import (CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, MACOS, RELATED_SPEECH_KEYS, SHORTCUT_LABELS,
+                     ValidationError, shortcut_candidates)
+from .shortcut_keys import CTRL_LABEL, NAV_LABEL, display_shortcut, key_modifiers
 from .cleanup_input import CleanupInput
 from .draft_reset_dialog import DraftResetDialog
 from .learning import STAGES, SpellingHideSettings, StudyContext, StudyDrawSettings
@@ -19,16 +21,59 @@ from .theme import GOLD, icon
 RESERVED_DIGITS = {f"{modifier}+{keypad}{number}"
                    for modifier in ("Alt", "Ctrl") for keypad in ("", "Num+")
                    for number in range(1, 10)}
-RESERVED_ARROWS = ({f'Alt+{direction}' for direction in ('Left', 'Right', 'Up', 'Down')}
-                   | {'Ctrl+Left', 'Ctrl+Right'})
+RESERVED_ARROWS = ({f"Alt+{direction}" for direction in ("Left", "Right", "Up", "Down")}
+                   | {"Ctrl+Left", "Ctrl+Right"})
+MAC_SYSTEM_KEYS = {"Ctrl+Q", "Ctrl+W", "Ctrl+Tab", "Ctrl+Shift+Tab", "Ctrl+Space",
+                   "Ctrl+H", "Ctrl+M", "Ctrl+Shift+Z"} if MACOS else set()
+MODIFIER_NAMES = "Control（⌃）、Command（⌘）或 Option（⌥）" if MACOS else "Ctrl 或 Alt"
+
+
+def portable_chord(key, modifiers):
+    modifiers = key_modifiers(key, modifiers)
+    if key == Qt.Key.Key_Backtab:
+        key = Qt.Key.Key_Tab
+        modifiers |= Qt.KeyboardModifier.ShiftModifier
+    if key == Qt.Key.Key_Enter:
+        key = Qt.Key.Key_Return
+    return QKeySequence(modifiers | key).toString(QKeySequence.SequenceFormat.PortableText)
+
+
+def event_chord(event):
+    # Option can produce a special character or dead key instead of a letter.
+    # Prefer Qt's layout-aware letter, falling back to Apple virtual key codes.
+    if (sys.platform == "darwin" and event.modifiers() == Qt.KeyboardModifier.AltModifier
+            and not Qt.Key.Key_A <= event.key() <= Qt.Key.Key_Z):
+        letter = {12: "Q", 13: "W", 14: "E", 15: "R", 17: "T", 16: "Y",
+                  32: "U", 34: "I", 31: "O", 35: "P", 38: "J"}.get(event.nativeVirtualKey())
+        if letter:
+            return "Alt+" + letter
+    return portable_chord(event.keyCombination().key(), event.modifiers())
 
 
 def repair_reserved_shortcuts(values):
+    # Preserve legal custom bindings when a new fixed or system key displaces an action.
+    repairs = {}
+    for action, value in values.items():
+        sequence = QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText)
+        if sequence.count() == 1:
+            combo = sequence[0]
+            canonical = portable_chord(combo.key(), combo.keyboardModifiers())
+            if canonical and canonical != value:
+                repairs[action] = canonical
+    values = values | repairs
+    reserved = {action for action, value in values.items()
+                if value in RELATED_SPEECH_KEYS or value in MAC_SYSTEM_KEYS
+                or (MACOS and value in RESERVED_DIGITS | RESERVED_ARROWS)}
+    used = set(values.values())
+    for action, default in DEFAULT_SHORTCUTS.items():
+        if action in reserved:
+            repairs[action] = next(key for key in shortcut_candidates(default) if key not in used)
+            used.add(repairs[action])
+    values = values | repairs
     resets = {action: DEFAULT_SHORTCUTS[action] for action, value in values.items()
-              if QKeySequence(value).toString(QKeySequence.SequenceFormat.PortableText)
-              in RESERVED_DIGITS | RESERVED_ARROWS}
+              if value in RESERVED_DIGITS | RESERVED_ARROWS}
     if not resets:
-        return {}
+        return repairs
     occupied = set(resets.values())
     displaced = [action for action in DEFAULT_SHORTCUTS
                  if action not in resets and values.get(action) in occupied]
@@ -38,46 +83,36 @@ def repair_reserved_shortcuts(values):
                      if candidate not in occupied)
         resets[action] = value
         occupied.add(value)
-    return resets
+    return repairs | resets
 
 
 def normalize_shortcut(value: str) -> str:
     sequence = QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText)
     if sequence.isEmpty() or sequence.count() != 1:
-        raise ValidationError("请使用一个包含 Ctrl 或 Alt 的单段快捷键。")
+        raise ValidationError(f"请使用一个包含 {MODIFIER_NAMES} 的单段快捷键。")
     combination = sequence[0]
     key, modifiers = combination.key(), combination.keyboardModifiers()
-    if key == Qt.Key.Key_Backtab:
-        key = Qt.Key.Key_Tab
-        modifiers |= Qt.KeyboardModifier.ShiftModifier
-        sequence = QKeySequence(modifiers | key)
-    if key == Qt.Key.Key_Enter:
-        key = Qt.Key.Key_Return
-        sequence = QKeySequence(modifiers | key)
+    normalized = portable_chord(key, modifiers)
+    if normalized in RELATED_SPEECH_KEYS:
+        raise ValidationError(f"{display_shortcut(normalized)} 已保留给关联词朗读。")
     allowed_modifiers = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
-    if sys.platform == "darwin":
+    if MACOS:
         allowed_modifiers |= Qt.KeyboardModifier.MetaModifier
     if not modifiers & allowed_modifiers:
-        raise ValidationError("快捷键必须包含 Command、Ctrl 或 Alt。" if sys.platform == "darwin"
-                              else "快捷键必须包含 Ctrl 或 Alt。")
+        raise ValidationError(f"快捷键必须包含 {MODIFIER_NAMES}。")
     if key in (Qt.Key.Key_unknown, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift,
                Qt.Key.Key_Meta, Qt.Key.Key_Escape, Qt.Key.Key_Space):
         raise ValidationError("这个按键用于固定导航，请选择其他组合。")
-    normalized = sequence.toString(QKeySequence.SequenceFormat.PortableText)
     if normalized in RESERVED_DIGITS:
-        raise ValidationError("Alt+1～9 和 Ctrl+1～9（含数字键盘）为保留快捷键。")
+        raise ValidationError(f"{NAV_LABEL}+1～9 和 {CTRL_LABEL}+1～9（含数字键盘）为保留快捷键。")
     if normalized in RESERVED_ARROWS:
-        raise ValidationError('Alt+方向键及Ctrl+左右键已保留给固定导航。')
-    reserved = {"Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Alt+F4"}
-    if sys.platform == "darwin":
-        reserved.update({"Meta+A", "Meta+C", "Meta+V", "Meta+X", "Meta+Z"})
-    if normalized in reserved:
+        raise ValidationError(f"{NAV_LABEL}+方向键及{CTRL_LABEL}+左右键已保留给固定导航。")
+    reserved = {"Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y"}
+    if not MACOS:
+        reserved.add("Alt+F4")
+    if normalized in reserved or normalized in MAC_SYSTEM_KEYS:
         raise ValidationError("这个快捷键已保留给文字编辑或系统操作。")
     return normalized
-
-
-def display_shortcut(value):
-    return QKeySequence(value).toString(QKeySequence.SequenceFormat.NativeText).replace("Return", "Enter")
 
 
 class ShortcutManager(QObject):
@@ -117,18 +152,20 @@ class ShortcutManager(QObject):
                 if (target is None or (active is not self.window and (popup is None or active is not popup))
                         or not (target is self.window or self.window.isAncestorOf(target))):
                     return False
-                sequence = QKeySequence(event.keyCombination()).toString(
-                    QKeySequence.SequenceFormat.PortableText).replace("Enter", "Return")
-                if event.key() == Qt.Key.Key_Backtab:
-                    sequence = QKeySequence(event.modifiers() | Qt.KeyboardModifier.ShiftModifier | Qt.Key.Key_Tab).toString(
-                        QKeySequence.SequenceFormat.PortableText)
+                sequence = event_chord(event)
                 action = self.active_bindings.get(sequence)
-                if (action is not None and (popup is None or action in self.scoped)
-                        and self.action_enabled(action, target)):
-                    event.accept()
-                    if event.type() == QEvent.Type.KeyPress and (not event.isAutoRepeat() or action in self.repeatable):
-                        self.callbacks[action]()
-                    return True
+                if action is None or (popup is not None and action not in self.scoped):
+                    return False
+                # Alt/Option may otherwise insert a letter or symbol in the
+                # search field or an editor while the list is loading.
+                enabled = self.action_enabled(action, target)
+                if not enabled and action != "speak" and sequence not in RELATED_SPEECH_KEYS:
+                    return False
+                event.accept()
+                if enabled and event.type() == QEvent.Type.KeyPress and (
+                        not event.isAutoRepeat() or action in self.repeatable):
+                    self.callbacks[action]()
+                return True
         return False
 
     def action_enabled(self, action, focus):
@@ -161,9 +198,10 @@ class ShortcutManager(QObject):
                 if action in self.scoped:
                     continue
                 shortcut = QShortcut(self.window)
-                sequences = [QKeySequence(value)]
+                sequences = [QKeySequence.fromString(value, QKeySequence.SequenceFormat.PortableText)]
                 if "Return" in value:
-                    sequences.append(QKeySequence(value.replace("Return", "Enter")))
+                    sequences.append(QKeySequence.fromString(value.replace("Return", "Enter"),
+                                                             QKeySequence.SequenceFormat.PortableText))
                 shortcut.setKeys(sequences)
                 shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
                 shortcut.setAutoRepeat(False)
@@ -219,14 +257,21 @@ class ShortcutRecorder(QLineEdit):
         self.setPlaceholderText("按下组合键，Esc 取消")
         self.setAccessibleName("录制快捷键")
 
+    def event(self, event):
+        # QWidget normally consumes physical Control+Tab on macOS for focus traversal.
+        if (event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
+                and event.modifiers() & Qt.KeyboardModifier.MetaModifier):
+            self.keyPressEvent(event)
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.cancelled.emit()
             return
         if event.key() in (Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift, Qt.Key.Key_Meta):
             return
-        value = QKeySequence(event.keyCombination()).toString(QKeySequence.SequenceFormat.PortableText)
-        self.captured.emit(value)
+        self.captured.emit(event_chord(event))
 
 
 def add_settings_separator(layout):
@@ -365,6 +410,16 @@ class SettingsDialog(QDialog):
             child_row.addWidget(toggle)
             spelling_options.addLayout(child_row)
         self.update_hide_word_toggle()
+        speech_row = QHBoxLayout()
+        label = QLabel("揭示单词释义时自动朗读")
+        speech_row.addWidget(label)
+        speech_row.addStretch()
+        self.auto_speak_toggle = settings_toggle()
+        self.auto_speak_toggle.setAccessibleName(label.text())
+        self.update_auto_speak_toggle(manager.repository.study_auto_speak_enabled())
+        self.auto_speak_toggle.clicked.connect(self.toggle_auto_speak)
+        speech_row.addWidget(self.auto_speak_toggle)
+        layout.addLayout(speech_row)
         self.hide_stage.currentIndexChanged.connect(self.change_hide_stage)
         self.words_per_group.valueChanged.connect(self.save_study_settings)
         self.groups_per_day.valueChanged.connect(self.save_study_settings)
@@ -453,6 +508,19 @@ class SettingsDialog(QDialog):
         for widget in self.findChildren(QWidget):
             widget.installEventFilter(self)
         self.toast = FloatingNotice(self)
+
+    def update_auto_speak_toggle(self, enabled):
+        self.auto_speak_toggle.setChecked(enabled)
+        self.auto_speak_toggle.setIcon(icon('study_new_on' if enabled else 'study_new_off'))
+
+    def toggle_auto_speak(self, enabled):
+        try:
+            self.manager.repository.set_study_auto_speak_enabled(enabled)
+        except Exception as error:
+            self.update_auto_speak_toggle(not enabled)
+            self.toast.show_message(str(error), self.auto_speak_toggle)
+        else:
+            self.update_auto_speak_toggle(enabled)
 
     def update_continuous_copy_toggle(self, enabled):
         self.continuous_copy_toggle.setChecked(enabled)

@@ -220,7 +220,7 @@ class ListControllerMixin:
         self.table.set_page_state(cache.category, bool(cache.keyword), shuffle_count)
         revealed = ({entry.id for entry in cache.entries} if cache.keyword else cache.revealed_ids)
         reveal_id = action.get('reveal_id')
-        if reveal_id is not None and not cache.keyword:
+        if reveal_id is not None and not cache.keyword and reveal_id in cache.ids:
             if action['kind'] == 'manual_hide':
                 cache.revealed_ids.discard(reveal_id)
             else:
@@ -414,7 +414,7 @@ class ListControllerMixin:
             self.table.update_spans()
         self.update_visibility_button()
 
-    def reveal(self, entry_id, expanded):
+    def reveal(self, entry_id, expanded, *, manual=True):
         if self.applied_keyword() or self._display_cache is None:
             return
         if entry_id not in self._display_cache.ids:
@@ -423,7 +423,7 @@ class ListControllerMixin:
                                   (entry_id, -1, 0, 1), force=True, reveal_id=entry_id,
                                   intent='manual_reveal' if expanded else 'manual_hide')
             return
-        self.list_state.set_revealed(self.filter_name, entry_id, expanded, manual=True)
+        self.list_state.set_revealed(self.filter_name, entry_id, expanded, manual=manual)
         entry = next((entry for entry in self._display_cache.entries if entry.id == entry_id), None)
         if entry is not None:
             self.table.replace_entry(entry, expanded)
@@ -537,14 +537,20 @@ class ListControllerMixin:
 
     def move_word(self, entry_id, target_index):
         cache = self._display_cache
-        if cache is None or cache.keyword or cache.category == 'all':
+        if cache is None or cache.keyword or not 0 <= target_index < len(cache.entries):
             return
+        source = next((i for i, entry in enumerate(cache.entries) if entry.id == entry_id), None)
+        if source is None or source == target_index:
+            return
+        learned = cache.entries[source].learned
+        if cache.entries[target_index].learned != learned:
+            return
+        category_index = (cache.page_number - 1) * cache.page_size + target_index
+        if cache.category == 'all' and learned:
+            category_index -= cache.counts['pending']
         self.save_list_view()
         try:
-            source = next(i for i, entry in enumerate(cache.entries) if entry.id == entry_id)
-            if not 0 <= target_index < len(cache.entries):
-                return
-            orders = self.repository.move_entry(entry_id, (cache.page_number - 1) * cache.page_size + target_index)
+            orders = self.repository.move_entry(entry_id, category_index)
         except Exception as error:
             self.show_notice(str(error), True)
             return
@@ -698,6 +704,14 @@ class ListControllerMixin:
         keyword = pending_keyword
         if (not is_new and cache is not None and cache.valid
                 and keyword == cache.keyword and category == cache.category):
+            if not keyword and entry.id in cache.ids:
+                anchor = self.current_anchor()
+                if not anchor or anchor[0] != entry.id:
+                    self.table.select_entry(entry.id)
+                if entry.id not in cache.revealed_ids:
+                    self.reveal(entry.id, True, manual=False)
+                else:
+                    self.table.ensure_entry_visible(entry.id)
             return
         anchor = (entry.id, -1, 0, 1)
         if is_new and keyword and not self.entry_matches(entry, keyword):
@@ -709,7 +723,7 @@ class ListControllerMixin:
                 anchor = (next_id, -1, 0, 1) if next_id != entry.id else None
             self.request_list(category, keyword, (cache.page_number or 1) if cache else 1, anchor,
                               intent='saved' if is_new else 'saved_edit', force=True,
-                              reveal_id=entry.id if is_new else None)
+                              reveal_id=entry.id)
 
     def list_action(self, entry_id, action):
         if action == 'learned' and monotonic() < self._learned_blocked_until:

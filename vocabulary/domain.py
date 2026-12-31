@@ -7,17 +7,21 @@ POS_OPTIONS = (
     ("adv.", "副词"), ("prep.", "介词"), ("pron.", "代词"),
     ("conj.", "连词"), ("interj.", "感叹词"), ("else", "其他"),
 )
-_SHORTCUT_MODIFIER = "Meta" if sys.platform == "darwin" else "Ctrl"
+# Qt PortableText names Command "Ctrl" and physical Control "Meta" on macOS.
+MACOS = sys.platform == "darwin"
+PHYSICAL_CTRL = "Meta" if MACOS else "Ctrl"
+RELATED_SPEECH_KEYS = tuple(f"Alt+{letter}" for letter in "QWERTYUIOP")
 DEFAULT_SHORTCUTS = {
-    "add_related": f"{_SHORTCUT_MODIFIER}+N", "remove_related": f"{_SHORTCUT_MODIFIER}+M",
-    "add_sense": f"{_SHORTCUT_MODIFIER}+J", "remove_sense": f"{_SHORTCUT_MODIFIER}+K",
-    "save": f"{_SHORTCUT_MODIFIER}+Return", "important": f"{_SHORTCUT_MODIFIER}+I",
-    "toggle_visibility": f"{_SHORTCUT_MODIFIER}+O", "edit_selected": f"{_SHORTCUT_MODIFIER}+E",
-    "focus_search": f"{_SHORTCUT_MODIFIER}+F",
-    "switch_focus_region": "Ctrl+Tab",
+    "add_related": "Ctrl+N", "remove_related": f"{PHYSICAL_CTRL}+M",
+    "add_sense": "Ctrl+J", "remove_sense": "Ctrl+K",
+    "save": "Ctrl+Return", "important": "Ctrl+I",
+    "toggle_visibility": "Ctrl+O", "edit_selected": "Ctrl+E",
+    "focus_search": "Ctrl+F",
+    "switch_focus_region": f"{PHYSICAL_CTRL}+Tab",
     "toggle_study_timer": "Ctrl+P",
-    "navigate_up": "Ctrl+W", "navigate_down": "Ctrl+S",
-    "clear_copied_words": "Ctrl+Q",
+    "navigate_up": f"{PHYSICAL_CTRL}+W", "navigate_down": f"{PHYSICAL_CTRL}+S",
+    "speak": "Alt+J",
+    "clear_copied_words": f"{PHYSICAL_CTRL}+Q",
 }
 SHORTCUT_LABELS = {
     "add_related": "新增关联词", "remove_related": "删除关联词",
@@ -29,14 +33,15 @@ SHORTCUT_LABELS = {
     "switch_focus_region": "切换焦点区域",
     "toggle_study_timer": "开始/暂停背单词",
     "navigate_up": "快捷换行 · ↑", "navigate_down": "快捷换行 · ↓",
+    "speak": "朗读主词",
     "clear_copied_words": "清空已复制整词",
 }
 
 
 def shortcut_candidates(default):
     yield default
-    yield f"{_SHORTCUT_MODIFIER}+Shift+{default.split('+')[-1]}"
-    yield from (f"{_SHORTCUT_MODIFIER}+Alt+Shift+F{number}" for number in range(1, 25))
+    yield f"{PHYSICAL_CTRL}+Shift+{default.split('+')[-1]}"
+    yield from (f"{PHYSICAL_CTRL}+Alt+Shift+F{number}" for number in range(1, 25))
 
 
 CLEANUP_COMMANDS = {
