@@ -16,6 +16,8 @@ a.binaries = [item for item in a.binaries if 'qtexttospeech_mock' not in Path(it
 if not any('texttospeech' in Path(item[0]).parts and 'darwin' in Path(item[0]).name
            for item in a.binaries):
     raise RuntimeError("Missing Qt TextToSpeech Darwin plugin in macOS build")
+if not {'objc', 'AppKit', 'Foundation'}.issubset(item[0] for item in a.pure):
+    raise RuntimeError("Missing PyObjC for macOS speech shortcuts. Install requirements-macos.lock.txt")
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='kkMemorizeVocabulary',
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False, console=False)

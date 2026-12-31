@@ -11,6 +11,7 @@ from .shortcut_keys import CTRL_LABEL, NAV_LABEL, display_shortcut, key_modifier
 from .cleanup_input import CleanupInput
 from .draft_reset_dialog import DraftResetDialog
 from .learning import STAGES, SpellingHideSettings, StudyContext, StudyDrawSettings
+from .macos_shortcuts import MacSpeechMonitor, OPTION_KEY_CODES
 from .native_shortcuts import WindowHotkeys
 from .settings_number import SettingsNumber
 from .list_query import MIN_PAGE_SIZE, MAX_PAGE_SIZE
@@ -43,8 +44,7 @@ def event_chord(event):
     # Prefer Qt's layout-aware letter, falling back to Apple virtual key codes.
     if (sys.platform == "darwin" and event.modifiers() == Qt.KeyboardModifier.AltModifier
             and not Qt.Key.Key_A <= event.key() <= Qt.Key.Key_Z):
-        letter = {12: "Q", 13: "W", 14: "E", 15: "R", 17: "T", 16: "Y",
-                  32: "U", 34: "I", 31: "O", 35: "P", 38: "J"}.get(event.nativeVirtualKey())
+        letter = OPTION_KEY_CODES.get(event.nativeVirtualKey())
         if letter:
             return "Alt+" + letter
     return portable_chord(event.keyCombination().key(), event.modifiers())
@@ -137,6 +137,8 @@ class ShortcutManager(QObject):
         self.validate(self.values)
         self._apply(self.values)
         self.native = WindowHotkeys(self)
+        if MACOS and QApplication.platformName() == "cocoa":
+            self.mac_speech = MacSpeechMonitor(self)
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, target, event):

@@ -26,7 +26,7 @@ if [ ! -x .venv/bin/python ]; then
     python3 -m venv .venv
 fi
 
-if ! .venv/bin/python -c 'import PySide6' >/dev/null 2>&1; then
+if ! .venv/bin/python -c 'import PySide6, AppKit' >/dev/null 2>&1; then
     echo "Installing the locked macOS dependencies (internet access required)..."
     if ! .venv/bin/python -m pip install -r requirements-macos.lock.txt; then
         echo "Dependency installation failed. Check the output above and try again."
