@@ -96,6 +96,10 @@ class StudyPage(QWidget):
         self.completion_notice = StudyCompletionNotice(
             self.refresh_button.icon(), self.refresh_button.iconSize(), self.table.viewport())
         self.completion_notice.refreshRequested.connect(self.reload)
+        self._focused_word_id = None
+        self.table.selectionModel().selectionChanged.connect(self._study_selection_changed)
+        # A model reset silently drops the selection if its word disappears.
+        self.model.modelReset.connect(self._study_selection_changed)
         self.table.revealRequested.connect(self.reveal)
         self.table.actionRequested.connect(self.complete)
         layout.addWidget(self.table)
@@ -248,6 +252,25 @@ class StudyPage(QWidget):
         self.update_completed_button()
         self.render()
 
+    def _study_selection_changed(self):
+        # Qt may assign a current cell without selecting it. Only the selected
+        # group represents a word, including when a related row is clicked.
+        selection = self.table.selectionModel().selection()
+        row = selection[0].topLeft().data(Qt.ItemDataRole.UserRole) if selection else None
+        word_id = row.entry.id if row else None
+        if word_id == self._focused_word_id:
+            return
+        self._focused_word_id = word_id
+        if row is not None and not self.table.restoring_view:
+            self._auto_speak(word_id, 'focus')
+
+    def _auto_speak(self, word_id, trigger):
+        if (self.isVisible() and self.repository.study_auto_speak_enabled()
+                and self.repository.study_auto_speak_trigger() == trigger):
+            task = self.model.study_tasks.get(word_id)
+            if task is not None:
+                self.table.speakRequested.emit(task.entry.text)
+
     def reveal(self, word_id, expanded):
         newly_revealed = expanded and word_id not in self.revealed
         if newly_revealed and any(task.entry.id == word_id for task in self.tasks):
@@ -270,9 +293,8 @@ class StudyPage(QWidget):
             self.render()
         if expanded:
             self.table.ensure_entry_visible(word_id)
-            if (newly_revealed and word_id in ids and self.isVisible()
-                    and self.repository.study_auto_speak_enabled()):
-                self.table.speakRequested.emit(self.model.study_tasks[word_id].entry.text)
+            if newly_revealed and word_id in ids:
+                self._auto_speak(word_id, 'reveal')
 
     def set_spelling_settings(self, settings):
         self._spelling_settings = settings

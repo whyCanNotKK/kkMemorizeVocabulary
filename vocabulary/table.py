@@ -893,6 +893,7 @@ class WordTable(QTableView):
     def __init__(self, model, before_edit, parent=None):
         super().__init__(parent)
         self._selecting_group = False
+        self.restoring_view = False
         self._mouse_moved = False
         self._last_mouse_position = QCursor.pos()
         self._hovered_index = QPersistentModelIndex()
@@ -1286,6 +1287,8 @@ class WordTable(QTableView):
         if scroll_position is not None:
             position = scroll_position
         auto_scroll, updates = self.hasAutoScroll(), self.updatesEnabled()
+        restoring = self.restoring_view
+        self.restoring_view = True
         self.setAutoScroll(False)
         self.setUpdatesEnabled(False)
         try:
@@ -1304,6 +1307,7 @@ class WordTable(QTableView):
         finally:
             self.setAutoScroll(auto_scroll)
             self.setUpdatesEnabled(updates)
+            self.restoring_view = restoring
 
     def select_entry(self, entry_id, *, scroll=False):
         """Select a whole entry via its main row, including after a model reset."""
@@ -1960,7 +1964,12 @@ class WordTable(QTableView):
             return
         boundary = entry_id == pending[-1 if step > 0 else 0]
         if source.hidden:
-            self.set_entry_revealed(entry_id, True)
+            if self.study_mode and not boundary:
+                # A right-click can skip a different word. Select only the
+                # destination, so focus speech never plays a transient row.
+                self.revealRequested.emit(entry_id, True)
+            else:
+                self.set_entry_revealed(entry_id, True)
             source = next((row for row in self.model().rows if row.first and row.entry.id == entry_id), None)
             if source is None or source.hidden:
                 return

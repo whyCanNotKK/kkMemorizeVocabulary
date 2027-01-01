@@ -95,8 +95,10 @@ class Repository:
                 value = next(candidate for candidate in shortcut_candidates(default) if candidate not in used)
                 self.connection.execute("INSERT INTO settings(key,value) VALUES (?,?)", (action, value))
                 used.add(value)
-        row = self.connection.execute("SELECT value FROM settings WHERE key='study17.auto_speak'").fetchone()
-        self._auto_speak = row is None or row[0] == '1'
+        speech = dict(self.connection.execute("""SELECT key,value FROM settings
+            WHERE key IN ('study17.auto_speak','study17.auto_speak_trigger')"""))
+        self._auto_speak = speech.get('study17.auto_speak', '1') == '1'
+        self._auto_speak_trigger = 'reveal' if speech.get('study17.auto_speak_trigger') == 'reveal' else 'focus'
 
     def _upgrade_mac_shortcuts(self, configured):
         # Earlier builds used two different sets of defaults. Match by action as well as key.
@@ -728,6 +730,17 @@ class Repository:
             self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('study17.auto_speak',?)",
                                     (str(int(enabled)),))
         self._auto_speak = enabled
+
+    def study_auto_speak_trigger(self) -> str:
+        return self._auto_speak_trigger
+
+    def set_study_auto_speak_trigger(self, trigger: str):
+        if trigger not in ('reveal', 'focus'):
+            raise ValidationError('请选择有效的自动朗读时机。')
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('study17.auto_speak_trigger',?)",
+                                    (trigger,))
+        self._auto_speak_trigger = trigger
 
     def continuous_copy_enabled(self) -> bool:
         row = self.connection.execute("SELECT value FROM settings WHERE key='copy.continuous'").fetchone()

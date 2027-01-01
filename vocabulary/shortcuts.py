@@ -3,7 +3,9 @@ from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QKeySequence, QPainter, QShortcut
-from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QRadioButton, QScrollArea,
+                               QSpinBox, QVBoxLayout, QWidget)
 
 from .domain import (CLEANUP_COMMANDS, DEFAULT_SHORTCUTS, MACOS, RELATED_SPEECH_KEYS, SHORTCUT_LABELS,
                      ValidationError, shortcut_candidates)
@@ -284,6 +286,15 @@ def add_settings_separator(layout):
     layout.addWidget(separator)
 
 
+def child_setting_row():
+    row = QHBoxLayout()
+    row.setContentsMargins(16, 0, 0, 0)
+    arrow = QLabel()
+    arrow.setPixmap(icon('child_setting').pixmap(QSize(18, 18)))
+    row.addWidget(arrow)
+    return row
+
+
 def settings_toggle():
     toggle = button('', quiet=True)
     toggle.setAutoDefault(False)
@@ -384,11 +395,7 @@ class SettingsDialog(QDialog):
         self.hide_stage.setAccessibleName('拼写隐藏的最低记忆周期')
         for key, label in (('by_stage', '记忆周期为'), ('by_important', '重点单词⭐'),
                            ('by_learned', '已记下单词')):
-            child_row = QHBoxLayout()
-            child_row.setContentsMargins(16, 0, 0, 0)
-            arrow = QLabel()
-            arrow.setPixmap(icon('child_setting').pixmap(QSize(18, 18)))
-            child_row.addWidget(arrow)
+            child_row = child_setting_row()
             if key == 'by_important':
                 name = QWidget()
                 name_layout = QHBoxLayout(name)
@@ -412,16 +419,37 @@ class SettingsDialog(QDialog):
             child_row.addWidget(toggle)
             spelling_options.addLayout(child_row)
         self.update_hide_word_toggle()
+        speech_options = QVBoxLayout()
+        speech_options.setSpacing(4)
+        layout.addLayout(speech_options)
         speech_row = QHBoxLayout()
-        label = QLabel("揭示单词释义时自动朗读")
+        label = QLabel("自动朗读")
         speech_row.addWidget(label)
         speech_row.addStretch()
         self.auto_speak_toggle = settings_toggle()
         self.auto_speak_toggle.setAccessibleName(label.text())
-        self.update_auto_speak_toggle(manager.repository.study_auto_speak_enabled())
         self.auto_speak_toggle.clicked.connect(self.toggle_auto_speak)
         speech_row.addWidget(self.auto_speak_toggle)
-        layout.addLayout(speech_row)
+        speech_options.addLayout(speech_row)
+        self.auto_speak_group = QButtonGroup(self)
+        self.auto_speak_radios = {}
+        for trigger, text in (("reveal", "揭示单词释义"), ("focus", "聚焦到单词")):
+            child_row = child_setting_row()
+            name = QLabel(text)
+            child_row.addWidget(name)
+            child_row.addStretch()
+            radio = QRadioButton()
+            radio.setObjectName("speechTrigger")
+            radio.setFixedSize(28, 30)
+            radio.setAccessibleName(text)
+            name.setBuddy(radio)
+            self.auto_speak_group.addButton(radio)
+            self.auto_speak_radios[trigger] = radio
+            radio.clicked.connect(lambda checked, trigger=trigger: self.choose_auto_speak_trigger(trigger))
+            child_row.addWidget(radio)
+            speech_options.addLayout(child_row)
+        self.auto_speak_radios[manager.repository.study_auto_speak_trigger()].setChecked(True)
+        self.update_auto_speak_toggle(manager.repository.study_auto_speak_enabled())
         self.hide_stage.currentIndexChanged.connect(self.change_hide_stage)
         self.words_per_group.valueChanged.connect(self.save_study_settings)
         self.groups_per_day.valueChanged.connect(self.save_study_settings)
@@ -514,8 +542,23 @@ class SettingsDialog(QDialog):
     def update_auto_speak_toggle(self, enabled):
         self.auto_speak_toggle.setChecked(enabled)
         self.auto_speak_toggle.setIcon(icon('study_new_on' if enabled else 'study_new_off'))
+        for radio in self.auto_speak_radios.values():
+            radio.setEnabled(enabled)
+
+    def choose_auto_speak_trigger(self, trigger):
+        self.toast.dismiss()
+        repository = self.manager.repository
+        previous = repository.study_auto_speak_trigger()
+        if previous == trigger:
+            return
+        try:
+            repository.set_study_auto_speak_trigger(trigger)
+        except Exception as error:
+            self.auto_speak_radios[previous].setChecked(True)
+            self.toast.show_message(str(error), self.auto_speak_radios[trigger])
 
     def toggle_auto_speak(self, enabled):
+        self.toast.dismiss()
         try:
             self.manager.repository.set_study_auto_speak_enabled(enabled)
         except Exception as error:

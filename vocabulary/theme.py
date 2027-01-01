@@ -44,6 +44,18 @@ QPushButton#primary:hover { background: #bcebd6; }
 QPushButton#quiet { background: transparent; border-color: transparent; color: #aab7c5; padding: 5px 8px; }
 QPushButton#quiet:hover { background: #303a47; }
 QPushButton#quiet:focus { border-color: #a4ddc5; }
+QRadioButton#speechTrigger { spacing: 0; padding-left: 5px; border: 1px solid transparent; border-radius: 7px; }
+QRadioButton#speechTrigger:hover { background: #303a47; }
+QRadioButton#speechTrigger:focus { border-color: #a4ddc5; }
+QRadioButton#speechTrigger::indicator { width: 12px; height: 12px; border-radius: 8px; border: 2px solid #96a1b1; }
+QRadioButton#speechTrigger::indicator:checked {
+    border-color: #63dc91;
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0.55 #63dc91, stop:0.65 transparent);
+}
+QRadioButton#speechTrigger::indicator:disabled { border-color: #596576; }
+QRadioButton#speechTrigger::indicator:checked:disabled {
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0.55 #748190, stop:0.65 transparent);
+}
 QPushButton[active="true"] { color: #a4ddc5; background: #2b3b39; border-color: #52796b; }
 QPushButton#pageNumber { padding: 4px; }
 QPushButton#pageNumber[active="false"] { background: transparent; border-color: transparent; }

@@ -126,6 +126,7 @@ def save_example(repo, learned=False):
 
 @pytest.mark.parametrize("page", ["pending", "all", "learned", "study17"])
 def test_speakers_hidden_related_and_search(window, repo, qtbot, monkeypatch, engine, page):
+    repo.set_study_auto_speak_trigger("reveal")
     monkeypatch.setattr(StudyContext, "now", classmethod(lambda cls: StudyContext(date(2026, 11, 6), False)))
     window.resize(window.minimumSize())
     entry = save_example(repo, page == "learned")
@@ -347,6 +348,7 @@ def test_related_ordinals_follow_form_and_list_order(window, repo, engine, qtbot
 
 @pytest.mark.parametrize("trigger", ["left", "right", "pos", "return", "reverse", "skip", "edit"])
 def test_study_auto_speak_only_on_single_reveal(window, repo, qtbot, engine, monkeypatch, trigger):
+    repo.set_study_auto_speak_trigger("reveal")
     monkeypatch.setattr(StudyContext, "now", classmethod(lambda cls: StudyContext(date(2026, 11, 6), False)))
     entry = save_example(repo)
     repo.save(WordEntry("another", [Sense("n.", "")]))
@@ -386,6 +388,7 @@ def test_study_auto_speak_only_on_single_reveal(window, repo, qtbot, engine, mon
 
 
 def test_auto_speech_setting_is_local_transactional_and_immediate(window, repo, engine, qtbot, monkeypatch):
+    repo.set_study_auto_speak_trigger("reveal")
     monkeypatch.setattr(StudyContext, "now", classmethod(lambda cls: StudyContext(date(2026, 11, 6), False)))
     entry = save_example(repo)
     window.set_filter("study17")
@@ -393,7 +396,7 @@ def test_auto_speech_setting_is_local_transactional_and_immediate(window, repo, 
     dialog = shortcuts.SettingsDialog(window.shortcuts, window)
     qtbot.addWidget(dialog)
     toggle = dialog.auto_speak_toggle
-    assert toggle.isChecked() and toggle.accessibleName() == "揭示单词释义时自动朗读"
+    assert toggle.isChecked() and toggle.accessibleName() == "自动朗读"
     backup = serialize_study_backup(repo.study_backup())
     words = serialize_entries(repo.list_entries())
     toggle.click()
@@ -424,6 +427,128 @@ def test_auto_speech_setting_is_local_transactional_and_immediate(window, repo, 
     page.reveal(entry.id, False)
     page.reveal(entry.id, True)
     assert engine.words == ["run", "run"]
+
+
+def test_auto_speech_triggers_are_exclusive_and_persist_when_disabled(window, repo, qtbot, monkeypatch):
+    dialog = shortcuts.SettingsDialog(window.shortcuts, window)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    reveal, focus = (dialog.auto_speak_radios[k] for k in ("reveal", "focus"))
+    assert (reveal.accessibleName(), focus.accessibleName()) == ("揭示单词释义", "聚焦到单词")
+    assert focus.isChecked() and not reveal.isChecked()
+    qtbot.mouseClick(reveal, Qt.LeftButton)
+    assert repo.study_auto_speak_trigger() == "reveal"
+    qtbot.mouseClick(focus, Qt.LeftButton)
+    focus.click()
+    assert focus.isChecked() and not reveal.isChecked()
+    assert repo.study_auto_speak_trigger() == "focus"
+    dialog.auto_speak_toggle.click()
+    assert not reveal.isEnabled() and not focus.isEnabled()
+    reopened = Repository(repo.path)
+    try:
+        assert not reopened.study_auto_speak_enabled()
+        assert reopened.study_auto_speak_trigger() == "focus"
+        assert "auto_speak" not in serialize_study_backup(reopened.study_backup())
+    finally:
+        reopened.close()
+    dialog.auto_speak_toggle.click()
+    assert focus.isEnabled() and focus.isChecked()
+    with monkeypatch.context() as patch:
+        def fail(trigger):
+            raise RuntimeError("not saved")
+        patch.setattr(repo, "set_study_auto_speak_trigger", fail)
+        reveal.click()
+        assert focus.isChecked() and not reveal.isChecked()
+        assert dialog.toast.label.text() == "not saved"
+    reveal.click()
+    assert reveal.isChecked() and not focus.isChecked()
+    assert repo.study_auto_speak_trigger() == "reveal"
+
+
+@pytest.mark.parametrize("saved", [None, "reveal", "focus"])
+def test_auto_speech_default_preserves_existing_preferences(repo, saved):
+    repo.set_study_auto_speak_enabled(False)
+    if saved is not None:
+        repo.set_study_auto_speak_trigger(saved)
+    reopened = Repository(repo.path)
+    try:
+        assert reopened.study_auto_speak_trigger() == (saved or "focus")
+        assert not reopened.study_auto_speak_enabled()
+    finally:
+        reopened.close()
+
+
+def test_auto_speech_on_focus_only_for_new_selected_group(window, repo, engine, qtbot, monkeypatch):
+    monkeypatch.setattr(StudyContext, "now", classmethod(lambda cls: StudyContext(date(2026, 11, 6), False)))
+    first = save_example(repo)
+    second = repo.save(WordEntry("walk", [Sense("v.", "走")]))
+    assert repo.study_auto_speak_trigger() == "focus"
+    window.refresh()
+    window.table.select_entry(first.id)
+    window.reveal(first.id, True)
+    assert not engine.words
+    window.activate_filter("study17")
+    page = window.study_page
+    table = page.table
+    assert engine.words == ["run"]
+    assert not page.timer.running and not page.revealed
+    qtbot.keyClick(table, Qt.Key_Down)
+    assert engine.words == ["run", "walk"]
+    assert not page.timer.running and not page.revealed
+    page.set_global_hidden(False)
+    page.set_global_hidden(True)
+    page.reload()
+    page.reveal(second.id, True)
+    assert engine.words == ["run", "walk"]
+    first_rect = table.visualRect(table._entry_index(first.id, column=1))
+    qtbot.mouseClick(table.viewport(), Qt.LeftButton, pos=first_rect.center())
+    page.reveal(first.id, True)
+    table.setCurrentIndex(table._entry_index(first.id, owner=0, sense=1, column=3))
+    table.select_entry(first.id)
+    page.render()
+    assert engine.words == ["run", "walk", "run"]
+    page.complete(first.id, "study")
+    assert engine.words == ["run", "walk", "run", "walk"]
+    page.toggle_completed(True)
+    table.select_entry(first.id)
+    assert engine.words[-2:] == ["walk", "run"]
+    page.toggle_completed(False)
+    page.toggle_completed(True)
+    assert engine.words == ["run", "walk", "run", "walk", "run"]
+    table.select_entry(first.id)
+    assert engine.words == ["run", "walk", "run", "walk", "run", "run"]
+    repo.set_study_auto_speak_enabled(False)
+    table.select_entry(second.id)
+    assert len(engine.words) == 6
+
+
+def test_focus_speech_skips_transient_selection_and_switches_mode_immediately(
+        window, repo, qtbot, engine, monkeypatch):
+    repo.set_study_auto_speak_trigger("reveal")
+    monkeypatch.setattr(StudyContext, "now", classmethod(lambda cls: StudyContext(date(2026, 11, 6), False)))
+    first, second, third = [repo.save(WordEntry(word, [Sense("v.", "test")]))
+                            for word in ("run", "walk", "jump")]
+    window.activate_filter("study17")
+    page = window.study_page
+    table = page.table
+    dialog = shortcuts.SettingsDialog(window.shortcuts, window)
+    qtbot.addWidget(dialog)
+    dialog.auto_speak_radios["focus"].click()
+    assert not engine.words
+    index = table._entry_index(second.id, column=table.action_column)
+    point = dict(table.action_rects(table.visualRect(index)))["study"].center()
+    qtbot.mouseClick(table.viewport(), Qt.RightButton, pos=point)
+    assert table.currentIndex() == table._entry_index(third.id)
+    assert engine.words == ["jump"]
+    qtbot.keyClick(table, Qt.Key_Return)
+    assert engine.words == ["jump"]
+    qtbot.keyClick(table, Qt.Key_Return)
+    assert engine.words == ["jump", "run"]
+    dialog.auto_speak_radios["reveal"].click()
+    table.select_entry(second.id)
+    assert engine.words == ["jump", "run"]
+    page.reveal(second.id, True)
+    assert engine.words == ["jump", "run", "walk"]
 
 
 def test_option_special_characters_match_speech_and_recorder(window, engine, monkeypatch):
